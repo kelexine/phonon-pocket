@@ -1,0 +1,145 @@
+// Author: kelexine <https://github.com/kelexine>
+// Purpose: Model catalog, file manifests, SHA-256 verification metadata, and full model/dependency license registry.
+
+package com.phonon.pocket.models
+
+/** Identifier for downloadable speech model bundles in Phonon Pocket. */
+enum class ModelBundleId(val dirName: String) {
+  PHONON_TTS_4_5M_Q8("phonon-4.5m-en-9voices"),
+  MOONSHINE_STT_TINY_Q8("moonshine-streaming-tiny"),
+}
+
+/** One file within a Hugging Face model repository. */
+data class ModelFileSpec(
+  val filename: String,
+  val expectedMinBytes: Long = 16L,
+  val expectedSha256: String? = null,
+  val isGgufWeights: Boolean = false,
+  val isJsonConfig: Boolean = false,
+)
+
+/** Complete metadata for an on-device speech model bundle. */
+data class ModelBundleSpec(
+  val id: ModelBundleId,
+  val displayName: String,
+  val repoId: String,
+  val role: String,
+  val approxSizeBytes: Long,
+  val requiresHfToken: Boolean,
+  val licenseName: String,
+  val licenseUrl: String,
+  val attributionNotice: String,
+  val nonCommercialOnly: Boolean,
+  val files: List<ModelFileSpec>,
+)
+
+/** Open-source license entry for third-party libraries and model weights. */
+data class LicenseAttribution(
+  val component: String,
+  val author: String,
+  val license: String,
+  val url: String,
+  val notes: String,
+)
+
+object ModelCatalog {
+  val phononTts = ModelBundleSpec(
+    id = ModelBundleId.PHONON_TTS_4_5M_Q8,
+    displayName = "Phonon 4.5M EN (9 Voices, Q8)",
+    repoId = "gradium/phonon-4.5m-en-9voices",
+    role = "On-Device TTS (24 kHz, 9 built-in voices)",
+    approxSizeBytes = 14L * 1024L * 1024L,
+    requiresHfToken = true,
+    licenseName = "CC BY-NC 4.0",
+    licenseUrl = "https://creativecommons.org/licenses/by-nc/4.0/",
+    attributionNotice = "Weights, tokenizer, and 9 voices by Gradium AI (gradium/phonon-4.5m-en-9voices), licensed under CC BY-NC 4.0 (Non-Commercial use only).",
+    nonCommercialOnly = true,
+    files = listOf(
+      ModelFileSpec("config.json", expectedMinBytes = 64L, isJsonConfig = true),
+      ModelFileSpec("model.q8.gguf", expectedMinBytes = 1_000_000L, isGgufWeights = true),
+      ModelFileSpec("tokenizer.json", expectedMinBytes = 512L, isJsonConfig = true),
+      ModelFileSpec("tokenizer.model", expectedMinBytes = 512L),
+    ),
+  )
+
+  val moonshineStt = ModelBundleSpec(
+    id = ModelBundleId.MOONSHINE_STT_TINY_Q8,
+    displayName = "Moonshine Streaming Tiny (Q8_0)",
+    repoId = "kelexine/moonshine-streaming-tiny-q8",
+    role = "On-Device STT (16 kHz, 83.6 MB Q8_0 GGUF)",
+    approxSizeBytes = 86L * 1024L * 1024L,
+    requiresHfToken = false,
+    licenseName = "MIT License",
+    licenseUrl = "https://opensource.org/licenses/MIT",
+    attributionNotice = "Moonshine Streaming Tiny by Moonshine AI, quantized to Q8_0 GGUF by kelexine (kelexine/moonshine-streaming-tiny-q8), MIT License.",
+    nonCommercialOnly = false,
+    files = listOf(
+      ModelFileSpec("config.json", expectedMinBytes = 64L, isJsonConfig = true),
+      ModelFileSpec("generation_config.json", expectedMinBytes = 16L, isJsonConfig = true),
+      ModelFileSpec("moonshine-streaming-tiny-Q8_0.gguf", expectedMinBytes = 50_000_000L, isGgufWeights = true),
+      ModelFileSpec("preprocessor_config.json", expectedMinBytes = 16L, isJsonConfig = true),
+      ModelFileSpec("processor_config.json", expectedMinBytes = 16L, isJsonConfig = true),
+      ModelFileSpec("special_tokens_map.json", expectedMinBytes = 16L, isJsonConfig = true),
+      ModelFileSpec("tokenizer.json", expectedMinBytes = 1_024L, isJsonConfig = true),
+      ModelFileSpec("tokenizer_config.json", expectedMinBytes = 16L, isJsonConfig = true),
+    ),
+  )
+
+  val allBundles: List<ModelBundleSpec> = listOf(phononTts, moonshineStt)
+
+  fun findById(id: ModelBundleId): ModelBundleSpec =
+    allBundles.first { it.id == id }
+
+  /** Audited license registry covering models, Rust crates, Oboe, and Android libraries. */
+  val licenseAttributions: List<LicenseAttribution> = listOf(
+    LicenseAttribution(
+      component = "Phonon 4.5M EN 9-Voices Weights",
+      author = "Gradium AI",
+      license = "CC BY-NC 4.0 (Non-Commercial)",
+      url = "https://huggingface.co/gradium/phonon-4.5m-en-9voices",
+      notes = "Non-commercial attribution required. Phonon Pocket is strictly non-commercial.",
+    ),
+    LicenseAttribution(
+      component = "Moonshine Streaming Tiny & Q8_0 GGUF",
+      author = "Moonshine AI / kelexine",
+      license = "MIT License",
+      url = "https://huggingface.co/kelexine/moonshine-streaming-tiny-q8",
+      notes = "On-device English ASR weights and tokenizer.",
+    ),
+    LicenseAttribution(
+      component = "phonon-tts Core Pipeline",
+      author = "kelexine",
+      license = "MIT OR Apache-2.0",
+      url = "https://github.com/kelexine/phonon-tts",
+      notes = "Pure-Rust Moonshine STT runtime, Phonon TTS wrapper, VAD, chunker, and SSE parser.",
+    ),
+    LicenseAttribution(
+      component = "ptts & xn Inference Runtime",
+      author = "Gradium AI",
+      license = "MIT OR Apache-2.0",
+      url = "https://github.com/gradium-ai/xn-ptts",
+      notes = "Pure-Rust tensor and Phonon speech synthesis engine.",
+    ),
+    LicenseAttribution(
+      component = "Google Oboe & oboe-rs",
+      author = "Google / oboe-rs contributors",
+      license = "Apache-2.0",
+      url = "https://github.com/google/oboe",
+      notes = "Low-latency Android AAudio / OpenSL ES audio I/O behind AudioOutputSink/AudioInputSource traits.",
+    ),
+    LicenseAttribution(
+      component = "Hugging Face tokenizers & symphonia",
+      author = "Hugging Face / Symphonia contributors",
+      license = "Apache-2.0 / MPL-2.0",
+      url = "https://github.com/huggingface/tokenizers",
+      notes = "Tokenizer decoding and multi-format audio decoding.",
+    ),
+    LicenseAttribution(
+      component = "AndroidX, Jetpack Compose, OkHttp, Moshi",
+      author = "Google / Square",
+      license = "Apache-2.0",
+      url = "https://www.apache.org/licenses/LICENSE-2.0",
+      notes = "UI, navigation, preferences, and streaming HTTP client.",
+    ),
+  )
+}

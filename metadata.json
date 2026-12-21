@@ -1,0 +1,6 @@
+{
+  "name": "Phonon Pocket",
+  "description": "Offline on-device Android AI speech app wrapping phonon-tts (Phonon TTS + Moonshine STT) with Android TextToSpeechService, push-to-talk voice chat with barge-in, OpenAI-compatible LLM streaming, Oboe audio, and resumable model management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

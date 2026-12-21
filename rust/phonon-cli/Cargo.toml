@@ -1,0 +1,38 @@
+# Author: kelexine <https://github.com/kelexine>
+# Purpose: Desktop CLI and HTTP/WebSocket server binary wrapping phonon-core.
+
+[package]
+name = "phonon-cli"
+version = "0.1.0"
+edition = "2024"
+authors = ["kelexine <https://github.com/kelexine>"]
+description = "CLI and OpenAI/WebSocket server for Phonon TTS + Moonshine STT"
+license = "MIT OR Apache-2.0"
+
+[[bin]]
+name = "phonon-tts"
+path = "src/main.rs"
+
+[features]
+default = ["playback", "server", "stt", "voice-chat", "download"]
+download = ["dep:reqwest", "dep:tokio"]
+playback = ["phonon-core/playback"]
+server = ["dep:axum", "dep:tokio", "dep:futures-util"]
+stt = ["phonon-core/stt"]
+voice-chat = ["stt", "playback", "dep:reqwest", "dep:tokio", "dep:futures-util"]
+hub = ["phonon-core/hub"]
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+phonon-core = { path = "../phonon-core", default-features = false }
+ptts = { version = "0.9.0", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+axum = { version = "0.8", features = ["ws", "multipart"], optional = true }
+futures-util = { version = "0.3", optional = true }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"], optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls", "stream"], optional = true }

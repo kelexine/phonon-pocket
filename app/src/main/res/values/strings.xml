@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Author: kelexine <https://github.com/kelexine> -->
+<resources>
+    <string name="app_name">Phonon Pocket</string>
+    <string name="nav_voice_chat">Voice Chat</string>
+    <string name="nav_system_tts">Voices &amp; TTS</string>
+    <string name="nav_models">Models</string>
+    <string name="nav_settings">Lab &amp; Config</string>
+    <string name="non_commercial_badge">NON-COMMERCIAL · CC BY-NC 4.0</string>
+    <string name="mic_permission_denied_banner">Microphone permission is denied. Grant access for push-to-talk, or type below.</string>
+    <string name="grant_mic_action">Grant Mic</string>
+    <string name="open_tts_settings">Open Android TTS Settings</string>
+    <string name="ptt_hold_hint">Tap to Talk</string>
+    <string name="ptt_listening_hint">Listening… Tap to Send</string>
+    <string name="ptt_barge_in_hint">Speaking… Tap to Barge-In</string>
+    <string name="ptt_thinking_hint">Thinking… Tap to Cancel</string>
+</resources>

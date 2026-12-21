@@ -1,0 +1,230 @@
+// Author: kelexine <https://github.com/kelexine>
+// Purpose: Android system TextToSpeechService streaming on-device Phonon TTS audio to TalkBack and all apps.
+
+package com.phonon.pocket.ttsservice
+
+import android.content.Context
+import android.media.AudioFormat
+import android.speech.tts.SynthesisCallback
+import android.speech.tts.SynthesisRequest
+import android.speech.tts.TextToSpeech
+import android.speech.tts.TextToSpeechService
+import android.speech.tts.Voice
+import android.util.Log
+import com.phonon.pocket.models.ModelBundleId
+import com.phonon.pocket.models.ModelCatalog
+import com.phonon.pocket.models.ModelIntegrityResult
+import com.phonon.pocket.models.ModelIntegrityValidator
+import com.phonon.pocket.nativebridge.NativeAudioChunkCallback
+import com.phonon.pocket.nativebridge.PhononEngineManager
+import com.phonon.pocket.nativebridge.SpeechRuntime
+import kotlinx.coroutines.runBlocking
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** Shared preferences bridge for default system TTS voice selection. */
+object TtsServicePreferences {
+  private const val PREFS_NAME = "phonon_tts_service_prefs"
+  private const val KEY_DEFAULT_VOICE = "default_voice"
+
+  fun getDefaultVoice(context: Context): String {
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    return prefs.getString(KEY_DEFAULT_VOICE, "Tilly") ?: "Tilly"
+  }
+
+  fun setDefaultVoice(context: Context, voiceName: String) {
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      .edit()
+      .putString(KEY_DEFAULT_VOICE, voiceName)
+      .apply()
+  }
+
+  fun modelsRootDir(context: Context): File = File(context.filesDir, "models")
+
+  fun ttsModelDir(context: Context): File =
+    File(modelsRootDir(context), ModelBundleId.PHONON_TTS_4_5M_Q8.dirName)
+}
+
+/**
+ * Android System Text-to-Speech Service powered by on-device Phonon 4.5M EN (9 voices).
+ *
+ * Keeps weights resident in memory across utterances (~1.7 s cold load paid once) and
+ * streams 24 kHz 16-bit mono PCM chunks immediately into Android's [SynthesisCallback].
+ */
+class PhononTextToSpeechService : TextToSpeechService() {
+  companion object {
+    private const val TAG = "PhononTtsService"
+    private const val DEFAULT_SAMPLE_RATE = 24_000
+    internal const val VOICE_PREFIX = "phonon-en-"
+
+    fun voiceIdForName(name: String): String = "$VOICE_PREFIX${name.lowercase(Locale.US)}"
+
+    fun voiceNameFromId(voiceId: String?): String? {
+      if (voiceId.isNullOrBlank()) return null
+      val trimmed = voiceId.trim()
+      return if (trimmed.startsWith(VOICE_PREFIX, ignoreCase = true)) {
+        trimmed.removePrefix(VOICE_PREFIX)
+          .replaceFirstChar { it.uppercaseChar() }
+      } else {
+        trimmed
+      }
+    }
+  }
+
+  internal var runtime: SpeechRuntime = PhononEngineManager
+  private val stopRequested = AtomicBoolean(false)
+
+  @Volatile
+  private var activeVoiceName: String = "Tilly"
+
+  override fun onCreate() {
+    super.onCreate()
+    activeVoiceName = TtsServicePreferences.getDefaultVoice(this)
+    Log.i(TAG, "PhononTextToSpeechService created (defaultVoice=$activeVoiceName)")
+  }
+
+  public override fun onIsLanguageAvailable(lang: String?, country: String?, variant: String?): Int {
+    val normalized = lang?.lowercase(Locale.US).orEmpty()
+    val isEnglish = normalized == "eng" || normalized == "en"
+    if (!isEnglish) return TextToSpeech.LANG_NOT_SUPPORTED
+
+    val dir = TtsServicePreferences.ttsModelDir(this)
+    val check = ModelIntegrityValidator.validateBundle(ModelCatalog.phononTts, dir, runtime)
+    if (check !is ModelIntegrityResult.Valid) {
+      return TextToSpeech.LANG_MISSING_DATA
+    }
+    return if (!country.isNullOrBlank()) {
+      TextToSpeech.LANG_COUNTRY_AVAILABLE
+    } else {
+      TextToSpeech.LANG_AVAILABLE
+    }
+  }
+
+  override fun onGetLanguage(): Array<String> = arrayOf("eng", "USA", "")
+
+  override fun onLoadLanguage(lang: String?, country: String?, variant: String?): Int {
+    val availability = onIsLanguageAvailable(lang, country, variant)
+    if (availability < TextToSpeech.LANG_AVAILABLE) return availability
+
+    val dir = TtsServicePreferences.ttsModelDir(this)
+    val loadRes = runBlocking {
+      runtime.ensureTtsLoaded(dir.absolutePath, "q8", activeVoiceName)
+    }
+    return if (loadRes.isSuccess) availability else TextToSpeech.LANG_MISSING_DATA
+  }
+
+  override fun onGetVoices(): List<Voice> {
+    val dir = TtsServicePreferences.ttsModelDir(this)
+    val installed = ModelIntegrityValidator.validateBundle(
+      ModelCatalog.phononTts,
+      dir,
+      runtime,
+    ) is ModelIntegrityResult.Valid
+    val features = if (installed) emptySet() else setOf(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+
+    return runtime.builtinVoices().map { profile ->
+      Voice(
+        voiceIdForName(profile.name),
+        Locale.US,
+        Voice.QUALITY_HIGH,
+        Voice.LATENCY_LOW,
+        false,
+        features,
+      )
+    }
+  }
+
+  override fun onIsValidVoiceName(voiceName: String?): Int {
+    val candidate = voiceNameFromId(voiceName) ?: return TextToSpeech.ERROR
+    val matched = runtime.builtinVoices().any { it.name.equals(candidate, ignoreCase = true) }
+    return if (matched) TextToSpeech.SUCCESS else TextToSpeech.ERROR
+  }
+
+  override fun onLoadVoice(voiceName: String?): Int {
+    val candidate = voiceNameFromId(voiceName) ?: return TextToSpeech.ERROR
+    val matched = runtime.builtinVoices().firstOrNull { it.name.equals(candidate, ignoreCase = true) }
+      ?: return TextToSpeech.ERROR
+    activeVoiceName = matched.name
+    TtsServicePreferences.setDefaultVoice(this, matched.name)
+    return TextToSpeech.SUCCESS
+  }
+
+  override fun onGetDefaultVoiceNameFor(lang: String?, country: String?, variant: String?): String {
+    val current = TtsServicePreferences.getDefaultVoice(this)
+    return voiceIdForName(current)
+  }
+
+  public override fun onStop() {
+    stopRequested.set(true)
+    runtime.cancelTts()
+  }
+
+  public override fun onSynthesizeText(request: SynthesisRequest?, callback: SynthesisCallback?) {
+    if (request == null || callback == null) return
+    stopRequested.set(false)
+
+    val text = request.charSequenceText?.toString().orEmpty().trim()
+    val requestedVoice = voiceNameFromId(request.voiceName)
+      ?.takeIf { candidate -> runtime.builtinVoices().any { it.name.equals(candidate, ignoreCase = true) } }
+      ?: TtsServicePreferences.getDefaultVoice(this)
+
+    // Handle empty / punctuation-only inputs cleanly without failing the caller.
+    if (text.isEmpty() || text.none { it.isLetterOrDigit() }) {
+      callback.start(DEFAULT_SAMPLE_RATE, AudioFormat.ENCODING_PCM_16BIT, 1)
+      callback.done()
+      return
+    }
+
+    val dir = TtsServicePreferences.ttsModelDir(this)
+    val loadResult = runBlocking {
+      runtime.ensureTtsLoaded(dir.absolutePath, "q8", requestedVoice)
+    }
+    if (loadResult.isFailure) {
+      Log.e(TAG, "Cannot synthesize: TTS weights not loaded", loadResult.exceptionOrNull())
+      callback.error(TextToSpeech.ERROR_NOT_INSTALLED_YET)
+      return
+    }
+
+    val sampleRate = runtime.ttsSampleRate().coerceAtLeast(8_000)
+    if (callback.start(sampleRate, AudioFormat.ENCODING_PCM_16BIT, 1) != TextToSpeech.SUCCESS) {
+      return
+    }
+
+    val maxChunkBytes = callback.maxBufferSize.coerceAtLeast(2048)
+    val synthResult = runBlocking {
+      runtime.synthesizeStream(
+        text = text,
+        voice = requestedVoice,
+        callback = NativeAudioChunkCallback { bytes, _ ->
+          if (stopRequested.get()) return@NativeAudioChunkCallback false
+          var offset = 0
+          while (offset < bytes.size) {
+            if (stopRequested.get()) return@NativeAudioChunkCallback false
+            val sliceLen = minOf(maxChunkBytes, bytes.size - offset)
+            val status = callback.audioAvailable(bytes, offset, sliceLen)
+            if (status != TextToSpeech.SUCCESS) {
+              return@NativeAudioChunkCallback false
+            }
+            offset += sliceLen
+          }
+          true
+        },
+      )
+    }
+
+    if (stopRequested.get()) {
+      callback.done()
+    } else if (synthResult.isSuccess) {
+      callback.done()
+    } else {
+      Log.e(TAG, "Synthesis error", synthResult.exceptionOrNull())
+      callback.error(TextToSpeech.ERROR_SYNTHESIS)
+    }
+  }
+
+  override fun onTrimMemory(level: Int) {
+    super.onTrimMemory(level)
+    runtime.trimMemory(level)
+  }
+}

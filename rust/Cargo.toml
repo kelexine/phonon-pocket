@@ -1,0 +1,25 @@
+# Author: kelexine <https://github.com/kelexine>
+# Purpose: Cargo workspace separating pure phonon-core, desktop phonon-cli, and Android phonon-ffi.
+
+[workspace]
+resolver = "2"
+members = [
+    "phonon-core",
+    "phonon-cli",
+    "phonon-ffi",
+]
+
+[profile.release]
+opt-level = 3
+lto = false
+codegen-units = 16
+
+[profile.release-mobile]
+inherits = "release"
+strip = "symbols"
+opt-level = 3
+lto = false
+codegen-units = 16
+# Keep panic = "unwind" so std::panic::catch_unwind guards every FFI boundary
+# without aborting the Android host process on unexpected Rust panics.
+panic = "unwind"
