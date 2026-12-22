@@ -1,5 +1,5 @@
 # Author: kelexine <https://github.com/kelexine>
-# Purpose: Continuous integration for Rust core/CLI and Android arm64-v8a JNI + unit tests.
+# Purpose: Continuous integration for Rust lint/tests/audit and Android arm64-v8a JNI + unit tests.
 
 name: CI
 
@@ -17,8 +17,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  lint:
+    name: Lint (rustfmt + clippy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install native audio dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Check Rust formatting
+        working-directory: rust
+        run: cargo fmt --all -- --check
+
+      - name: Run clippy with warnings denied
+        working-directory: rust
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
   rust:
-    name: Rust (core + cli)
+    name: Rust (core + cli + ffi tests)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -34,11 +59,24 @@ jobs:
         with:
           workspaces: rust
 
-      - name: Test phonon-core
-        run: cargo test --manifest-path rust/Cargo.toml --package phonon-core
+      - name: Run Rust workspace tests
+        run: cargo test --manifest-path rust/Cargo.toml --workspace
 
-      - name: Check phonon-cli
-        run: cargo check --manifest-path rust/Cargo.toml --package phonon-cli
+  security:
+    name: Security audit (cargo-audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: Audit Rust dependencies
+        working-directory: rust
+        run: cargo audit
 
   android:
     name: Android (JNI arm64-v8a + tests)
@@ -85,5 +123,5 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Run feature-llm unit tests
+      - name: Run Android unit tests
         run: ./gradlew testDebugUnitTest :app:compileDebugKotlin --no-daemon --continue
