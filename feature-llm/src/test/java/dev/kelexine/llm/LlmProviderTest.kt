@@ -149,7 +149,7 @@ class LlmProviderTest {
     }
     val cfg = LlmEndpointConfig(
       providerType = LlmProviderType.ANTHROPIC,
-      model = "claude-sonnet-4-20250514",
+      model = "claude-sonnet-5-6",
       apiKey = "sk-ant-test",
     )
 
