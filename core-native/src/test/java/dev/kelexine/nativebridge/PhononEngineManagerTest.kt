@@ -63,7 +63,9 @@ class PhononEngineManagerTest {
         "stt_rtf": 0.0875,
         "transcript": "hello world",
         "peak_rss_kb": 198656,
-        "current_rss_kb": 142336
+        "current_rss_kb": 142336,
+        "peak_rss_reset": true,
+        "baseline_rss_kb": 98304
       }
     """.trimIndent()
 
@@ -75,6 +77,8 @@ class PhononEngineManagerTest {
     assertEquals(0.0875, metrics.sttRtf!!, 0.0001)
     assertEquals("hello world", metrics.transcript)
     assertEquals(198656L, metrics.peakRssKb)
+    assertEquals(true, metrics.peakRssReset)
+    assertEquals(98304L, metrics.baselineRssKb)
     assertNull(metrics.error)
   }
 

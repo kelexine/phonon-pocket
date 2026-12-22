@@ -595,9 +595,11 @@ private fun BenchmarkMetricsSummary(metrics: BenchmarkMetrics) {
       metrics.ttsRtf?.let { MetricRow("TTS Real-Time Factor (RTF)", String.format(Locale.US, "%.3fx", it)) }
       metrics.sttRtf?.let { MetricRow("STT Real-Time Factor (RTF)", String.format(Locale.US, "%.3fx", it)) }
       metrics.ttsAudioDurationSec?.let { MetricRow("Synthesized Audio", String.format(Locale.US, "%.2f s", it)) }
+      metrics.baselineRssKb?.let { MetricRow("Memory Before Run", String.format(Locale.US, "%.1f MB", it / 1024.0)) }
+      metrics.currentRssKb?.let { MetricRow("Memory After Run", String.format(Locale.US, "%.1f MB", it / 1024.0)) }
       metrics.peakRssKb?.let { kb ->
         MetricRow(
-          "Peak Memory (VmHWM)",
+          if (metrics.peakRssReset) "Peak Memory (this run)" else "Peak Memory (since app start)",
           String.format(Locale.US, "%.1f MB (%d KB)", kb / 1024.0, kb),
         )
       }

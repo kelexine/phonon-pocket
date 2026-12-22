@@ -25,6 +25,10 @@ pub struct BenchmarkReport {
     pub stt_rtf: Option<f64>,
     pub transcript: Option<String>,
     pub peak_rss_kb: Option<u64>,
+    /// `true` when the peak covers only this run, not the whole process lifetime.
+    pub peak_rss_reset: bool,
+    /// Resident memory before the benchmark loads its own engines.
+    pub baseline_rss_kb: Option<u64>,
     pub current_rss_kb: Option<u64>,
     pub error: Option<String>,
 }
@@ -50,12 +54,20 @@ fn parse_kb(raw: &str) -> Option<u64> {
     raw.split_whitespace().next()?.parse::<u64>().ok()
 }
 
+/// Reset the kernel's `VmHWM` high-water mark to the current RSS (Linux `clear_refs` code 5).
+/// Returns `false` where the kernel or sandbox does not allow it.
+fn reset_peak_rss() -> bool {
+    fs::write("/proc/self/clear_refs", "5").is_ok()
+}
+
 pub fn run_device_benchmark(
     tts_dir: &str,
     stt_dir: &str,
     voice: &str,
     sample_text: &str,
 ) -> BenchmarkReport {
+    let peak_rss_reset = reset_peak_rss();
+    let (_, baseline_rss_kb) = read_proc_memory_kb();
     let mut report = BenchmarkReport {
         tts_load_ms: None,
         stt_load_ms: None,
@@ -68,6 +80,8 @@ pub fn run_device_benchmark(
         stt_rtf: None,
         transcript: None,
         peak_rss_kb: None,
+        peak_rss_reset,
+        baseline_rss_kb,
         current_rss_kb: None,
         error: None,
     };
@@ -191,6 +205,16 @@ mod tests {
         let (hwm, rss) = read_proc_memory_kb();
         assert!(hwm.unwrap_or(1) > 0);
         assert!(rss.unwrap_or(1) > 0);
+    }
+
+    #[test]
+    fn report_carries_baseline_and_reset_state() {
+        let report = run_device_benchmark("", "", "", "Hi");
+        let json = serde_json::to_value(&report).expect("report serializes");
+        assert!(json["peak_rss_reset"].is_boolean());
+        if cfg!(target_os = "linux") {
+            assert!(report.baseline_rss_kb.is_some_and(|kb| kb > 0));
+        }
     }
 
     #[test]

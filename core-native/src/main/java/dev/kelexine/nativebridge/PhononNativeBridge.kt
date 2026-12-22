@@ -32,6 +32,8 @@ data class BenchmarkMetrics(
   val transcript: String? = null,
   val peakRssKb: Long? = null,
   val currentRssKb: Long? = null,
+  val peakRssReset: Boolean = false,
+  val baselineRssKb: Long? = null,
   val error: String? = null,
 )
 

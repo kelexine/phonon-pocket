@@ -256,6 +256,8 @@ object PhononEngineManager : SpeechRuntime {
       transcript = obj.optStringOrNull("transcript"),
       peakRssKb = obj.optLongOrNull("peak_rss_kb"),
       currentRssKb = obj.optLongOrNull("current_rss_kb"),
+      peakRssReset = obj.optBoolean("peak_rss_reset", false),
+      baselineRssKb = obj.optLongOrNull("baseline_rss_kb"),
       error = obj.optStringOrNull("error"),
     )
   }
