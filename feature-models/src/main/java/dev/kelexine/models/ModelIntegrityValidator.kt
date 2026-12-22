@@ -10,6 +10,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 /** Storage space availability report for the models directory. */
 data class StorageQuotaReport(
@@ -29,6 +30,14 @@ object ModelIntegrityValidator {
   /** Reserve 64 MiB safety headroom above model size so Android never hits low-storage failure. */
   const val SAFETY_HEADROOM_BYTES: Long = 64L * 1024L * 1024L
   private val GGUF_MAGIC = byteArrayOf('G'.code.toByte(), 'G'.code.toByte(), 'U'.code.toByte(), 'F'.code.toByte())
+
+  private data class CachedDigest(
+    val size: Long,
+    val lastModifiedMs: Long,
+    val sha256: String,
+  )
+
+  private val sha256Cache = ConcurrentHashMap<String, CachedDigest>()
 
   /** Check available internal storage for `targetDir` before starting a download. */
   fun checkStorage(targetDir: File, requiredBytes: Long): StorageQuotaReport {
@@ -57,6 +66,35 @@ object ModelIntegrityValidator {
     return digest.digest().joinToString("") { "%02x".format(it) }
   }
 
+  /** Return the SHA-256 of `file`, reusing a cached digest when size and mtime are unchanged. */
+  internal fun cachedSha256Hex(file: File): String {
+    val size = file.length()
+    val lastModifiedMs = file.lastModified()
+    val key = file.absolutePath
+    val cached = sha256Cache[key]
+    if (cached != null && cached.size == size && cached.lastModifiedMs == lastModifiedMs) {
+      return cached.sha256
+    }
+    val computed = sha256Hex(file)
+    sha256Cache[key] = CachedDigest(size, lastModifiedMs, computed)
+    return computed
+  }
+
+  /** Seed the digest cache for a file whose SHA-256 was just computed during download verification. */
+  internal fun rememberSha256(file: File, sha256: String) {
+    sha256Cache[file.absolutePath] = CachedDigest(file.length(), file.lastModified(), sha256)
+  }
+
+  /** Drop any cached digest for `file` before replacing or deleting it. */
+  internal fun invalidateSha256(file: File) {
+    sha256Cache.remove(file.absolutePath)
+  }
+
+  /** Clear all cached digests (used after deleting a bundle or in tests). */
+  fun clearSha256Cache() {
+    sha256Cache.clear()
+  }
+
   /** Validate every required file in `bundleDir` for presence, size, GGUF header, JSON syntax, and SHA-256. */
   fun validateBundle(
     spec: ModelBundleSpec,
@@ -71,6 +109,7 @@ object ModelIntegrityValidator {
     for (fileSpec in spec.files) {
       val file = File(bundleDir, fileSpec.filename)
       if (!file.exists() || !file.isFile) {
+        invalidateSha256(file)
         missing.add(fileSpec.filename)
         continue
       }
@@ -105,7 +144,7 @@ object ModelIntegrityValidator {
         }
       }
       val expectedSha = fileSpec.expectedSha256 ?: storedChecksums[fileSpec.filename]
-      val actualSha = sha256Hex(file)
+      val actualSha = cachedSha256Hex(file)
       if (!expectedSha.isNullOrBlank() && !expectedSha.equals(actualSha, ignoreCase = true)) {
         return ModelIntegrityResult.CorruptFile(
           filename = fileSpec.filename,

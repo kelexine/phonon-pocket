@@ -221,6 +221,7 @@ class ModelManager(
               if (!partFile.renameTo(finalFile)) {
                 throw IOException("Failed to finalize downloaded file ${fileSpec.filename}")
               }
+              ModelIntegrityValidator.rememberSha256(finalFile, computedSha)
               expectedChecksums[fileSpec.filename] = computedSha
               cumulativeBytes += finalFile.length()
             }
@@ -259,6 +260,9 @@ class ModelManager(
   /** Delete all model weights and partial files for `id` cleanly and free storage. */
   suspend fun deleteBundle(id: ModelBundleId): Boolean = withContext(Dispatchers.IO) {
     val dir = bundleDir(id)
+    ModelCatalog.findById(id).files.forEach { fileSpec ->
+      ModelIntegrityValidator.invalidateSha256(File(dir, fileSpec.filename))
+    }
     val deleted = !dir.exists() || dir.deleteRecursively()
     updateStatus(id, ModelStatus.NotInstalled)
     deleted

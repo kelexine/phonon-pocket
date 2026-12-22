@@ -272,6 +272,36 @@ class ModelManagerTest {
   }
 
   @Test
+  fun `bundle validation caches SHA-256 digests until file mtime changes`() {
+    val root = tempFolder.newFolder("models_cache")
+    val configBytes = """{"ok":true}""".toByteArray()
+    val ggufBytes = "GGUF".toByteArray() + ByteArray(32) { 1 }
+    val spec = makeMiniSpec(ggufBytes, configBytes)
+    val dir = File(root, spec.id.dirName).apply { mkdirs() }
+    File(dir, "config.json").writeBytes(configBytes)
+    val ggufFile = File(dir, "model.q8.gguf").apply { writeBytes(ggufBytes) }
+
+    ModelIntegrityValidator.clearSha256Cache()
+    val first = ModelIntegrityValidator.validateBundle(spec, dir)
+    assertTrue(first is ModelIntegrityResult.Valid)
+    val firstDigest = (first as ModelIntegrityResult.Valid).fileChecksums.getValue("model.q8.gguf")
+
+    // Unchanged size + mtime must reuse the cached digest without re-reading the file.
+    val originalMtime = ggufFile.lastModified()
+    val mutated = "GGUF".toByteArray() + ByteArray(32) { 2 }
+    ggufFile.writeBytes(mutated)
+    assertTrue(ggufFile.setLastModified(originalMtime))
+    val cached = ModelIntegrityValidator.validateBundle(spec, dir) as ModelIntegrityResult.Valid
+    assertEquals(firstDigest, cached.fileChecksums.getValue("model.q8.gguf"))
+
+    // A newer mtime invalidates the cache and recomputes the digest.
+    assertTrue(ggufFile.setLastModified(originalMtime + 2_000L))
+    val recomputed = ModelIntegrityValidator.validateBundle(spec, dir) as ModelIntegrityResult.Valid
+    assertTrue(recomputed.fileChecksums.getValue("model.q8.gguf") != firstDigest)
+    assertEquals(sha256(mutated), recomputed.fileChecksums.getValue("model.q8.gguf"))
+  }
+
+  @Test
   fun `license catalog includes CC BY-NC 4_0 for Phonon and MIT for Moonshine`() {
     assertTrue(ModelCatalog.phononTts.nonCommercialOnly)
     assertEquals("CC BY-NC 4.0", ModelCatalog.phononTts.licenseName)
