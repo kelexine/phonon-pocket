@@ -114,7 +114,7 @@ cargo test --manifest-path rust/Cargo.toml -p phonon-core
 ## Architecture
 
 ```text
-Phenon-app/
+phonon-pocket/
 ├── app/                     # Jetpack Compose UI, ViewModel, Keystore SecureSecretStore, DataStore settings
 ├── core-native/             # JNI bridge (PhononNativeBridge), EngineManager, arm64-v8a jniLibs
 ├── feature-audio/           # AudioFocus & Bluetooth/wired route handling, PCM I/O
