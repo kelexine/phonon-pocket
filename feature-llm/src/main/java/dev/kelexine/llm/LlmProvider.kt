@@ -61,7 +61,7 @@ enum class LlmProviderType(
     displayName = "NVIDIA NIM",
     defaultEndpoint = "https://integrate.api.nvidia.com/v1/chat/completions",
     allowedHosts = setOf("integrate.api.nvidia.com"),
-    defaultModel = "nvidia/nemotron-3-nano-30b-instruct",
+    defaultModel = "nvidia/nemotron-3-nano-30b-a3b",
     requiresHttps = true,
     requiresApiKey = true,
   ),

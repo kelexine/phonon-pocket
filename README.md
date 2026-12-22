@@ -14,7 +14,7 @@ Phonon Pocket is a multi-module Android app backed by a pure-Rust speech workspa
   - **OpenAI:** `https://api.openai.com/v1/chat/completions` (default: `gpt-6-luna`)
   - **Anthropic:** `https://api.anthropic.com/v1/messages` (default: `claude-sonnet-5-6`)
   - **Gemini:** `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions` (default: `gemini-4-hydrogen`)
-  - **NVIDIA NIM:** `https://integrate.api.nvidia.com/v1/chat/completions` (default: `nvidia/nemotron-3-nano-30b-instruct`)
+  - **NVIDIA NIM:** `https://integrate.api.nvidia.com/v1/chat/completions` (default: `nvidia/nemotron-3-nano-30b-a3b`)
   - **Local (loopback only):** `127.0.0.1`, `localhost`, or `::1` — wildcard binds (`0.0.0.0`, `::`) and non-loopback hosts are rejected.
 - **Encrypted secret storage:** API keys and the Hugging Face token are encrypted with a non-exportable Android Keystore `AES-256-GCM` key into `filesDir/secrets/`.
 - **Real-device benchmark lab:** measures TTS/STT cold load time, TTFA, RTF, and peak RSS.
