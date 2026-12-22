@@ -1,0 +1,83 @@
+# Author: kelexine <https://github.com/kelexine>
+# Purpose: Continuous integration for Rust core/CLI and Android arm64-v8a JNI + unit tests.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust (core + cli)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install native audio dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Test phonon-core
+        run: cargo test --manifest-path rust/Cargo.toml --package phonon-core
+
+      - name: Check phonon-cli
+        run: cargo check --manifest-path rust/Cargo.toml --package phonon-cli
+
+  android:
+    name: Android (JNI arm64-v8a + tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK
+        run: |
+          yes | sdkmanager --licenses > /dev/null
+          sdkmanager "ndk;29.0.14206865" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: android-arm64
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Build arm64-v8a JNI library
+        working-directory: rust
+        run: |
+          cargo ndk -t arm64-v8a --platform 30 \
+            -o ../core-native/src/main/jniLibs \
+            build --profile release-mobile --package phonon-ffi
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Run feature-llm unit tests
+        run: ./gradlew :feature-llm:testDebugUnitTest --no-daemon
