@@ -7,6 +7,8 @@ pub mod audio_in;
 #[cfg(feature = "playback")]
 pub mod cpal_in;
 pub mod split;
+#[cfg(any(feature = "playback", test))]
+mod stream_thread;
 pub mod vad;
 pub mod wav_in;
 

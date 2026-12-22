@@ -96,7 +96,7 @@ pub async fn create_transcription(
     };
 
     let target_rate = stt.sample_rate();
-    let result = tokio::task::spawn_blocking(move || -> crate::Result<String> {
+    let result = tokio::task::spawn_blocking(move || -> phonon_core::error::Result<String> {
         let samples = decode_audio_to_mono(bytes, file_ext.as_deref(), target_rate)?;
         stt.transcribe_pcm_16k(&samples)
     })
@@ -159,7 +159,7 @@ async fn handle_stt_socket(socket: WebSocket, stt: Option<SttEngine>) {
     let mut samples_since_partial = 0usize;
     let mut generation = 0u64;
     let mut pending: VecDeque<Pending> = VecDeque::new();
-    let mut active_job: Option<(JobKind, JoinHandle<crate::Result<String>>)> = None;
+    let mut active_job: Option<(JobKind, JoinHandle<phonon_core::error::Result<String>>)> = None;
 
     loop {
         if active_job.is_none() {
@@ -292,8 +292,8 @@ enum JobKind {
 }
 
 async fn poll_active_job(
-    active: &mut Option<(JobKind, JoinHandle<crate::Result<String>>)>,
-) -> Option<(JobKind, crate::Result<String>)> {
+    active: &mut Option<(JobKind, JoinHandle<phonon_core::error::Result<String>>)>,
+) -> Option<(JobKind, phonon_core::error::Result<String>)> {
     let (_, handle) = active.as_mut()?;
     let joined = handle.await;
     let (kind, _) = active.take()?;
@@ -301,7 +301,7 @@ async fn poll_active_job(
         Ok(res) => Some((kind, res)),
         Err(err) => Some((
             kind,
-            Err(crate::Error::Server(format!("stt task failed: {err}"))),
+            Err(phonon_core::error::Error::Server(format!("stt task failed: {err}"))),
         )),
     }
 }
@@ -310,7 +310,7 @@ async fn emit_job_event(
     sender: &mut futures_util::stream::SplitSink<WebSocket, Message>,
     kind: JobKind,
     current_generation: u64,
-    result: crate::Result<String>,
+    result: phonon_core::error::Result<String>,
 ) -> bool {
     let Ok(text) = result else {
         return true;
@@ -359,7 +359,7 @@ fn drain_full_segments(
     drained
 }
 
-fn spawn_stt(stt: &SttEngine, samples: Vec<f32>) -> JoinHandle<crate::Result<String>> {
+fn spawn_stt(stt: &SttEngine, samples: Vec<f32>) -> JoinHandle<phonon_core::error::Result<String>> {
     let engine = stt.clone();
     tokio::task::spawn_blocking(move || engine.transcribe_pcm_16k(&samples))
 }

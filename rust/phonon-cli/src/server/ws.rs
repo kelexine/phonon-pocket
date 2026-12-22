@@ -102,7 +102,7 @@ async fn stream_phrase(
     }
 
     let engine_cloned = engine.clone();
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<crate::Result<Vec<f32>>>(16);
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<phonon_core::error::Result<Vec<f32>>>(16);
 
     tokio::task::spawn_blocking(move || match engine_cloned.stream(&req) {
         Ok(stream) => {

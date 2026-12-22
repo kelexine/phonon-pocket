@@ -25,7 +25,7 @@ pub enum DownloadTarget {
 #[derive(Debug, Args)]
 pub struct DownloadArgs {
     /// Target model set to fetch.
-    #[arg(default_value_t = DownloadTarget::All)]
+    #[arg(value_enum, default_value_t = DownloadTarget::All)]
     pub target: DownloadTarget,
 
     /// Hugging Face repo ID for the Phonon TTS model.
