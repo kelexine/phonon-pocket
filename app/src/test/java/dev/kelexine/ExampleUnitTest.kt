@@ -1,4 +1,4 @@
-package com.example
+package dev.kelexine
 
 import org.junit.Assert.*
 import org.junit.Test

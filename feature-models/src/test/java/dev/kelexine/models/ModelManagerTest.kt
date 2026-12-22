@@ -1,7 +1,7 @@
 // Author: kelexine <https://github.com/kelexine>
 // Purpose: Unit and Robolectric tests for :feature-models (resumable HTTP Range downloads, SHA-256 checksums, corrupt GGUF/JSON, storage quota, deletion).
 
-package com.phonon.pocket.models
+package dev.kelexine.models
 
 import kotlinx.coroutines.test.runTest
 import okhttp3.Interceptor

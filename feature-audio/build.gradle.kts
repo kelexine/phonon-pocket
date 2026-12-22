@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-  namespace = "com.phonon.pocket.audio"
+  namespace = "dev.kelexine.audio"
   compileSdk = 37
 
   defaultConfig {

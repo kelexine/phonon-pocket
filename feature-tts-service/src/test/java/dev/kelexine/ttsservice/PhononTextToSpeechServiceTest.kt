@@ -1,18 +1,18 @@
 // Author: kelexine <https://github.com/kelexine>
 // Purpose: Robolectric integration tests for :feature-tts-service (PhononTextToSpeechService voices, streaming, empty input, cancellation).
 
-package com.phonon.pocket.ttsservice
+package dev.kelexine.ttsservice
 
 import android.media.AudioFormat
 import android.speech.tts.SynthesisCallback
 import android.speech.tts.SynthesisRequest
 import android.speech.tts.TextToSpeech
-import com.phonon.pocket.nativebridge.BenchmarkMetrics
-import com.phonon.pocket.nativebridge.EngineLoadState
-import com.phonon.pocket.nativebridge.NativeAudioChunkCallback
-import com.phonon.pocket.nativebridge.PhononNativeBridge
-import com.phonon.pocket.nativebridge.SpeechRuntime
-import com.phonon.pocket.nativebridge.VoiceProfile
+import dev.kelexine.nativebridge.BenchmarkMetrics
+import dev.kelexine.nativebridge.EngineLoadState
+import dev.kelexine.nativebridge.NativeAudioChunkCallback
+import dev.kelexine.nativebridge.PhononNativeBridge
+import dev.kelexine.nativebridge.SpeechRuntime
+import dev.kelexine.nativebridge.VoiceProfile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.Assert.assertEquals

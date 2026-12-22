@@ -68,7 +68,7 @@ fn read_jstring(env: &mut JNIEnv<'_>, s: JString<'_>) -> Result<String, String> 
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_nativeInitLogging(
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeInitLogging(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
 ) {
@@ -88,7 +88,7 @@ pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_na
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_nativeLoadTts(
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeLoadTts(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
     model_dir: JString<'_>,
@@ -109,7 +109,7 @@ pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_na
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_nativeUnloadTts(
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeUnloadTts(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
 ) {
@@ -120,7 +120,7 @@ pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_na
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_nativeIsTtsLoaded(
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeIsTtsLoaded(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
 ) -> jboolean {
@@ -130,7 +130,7 @@ pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_na
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_nativeTtsSampleRate(
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeTtsSampleRate(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
 ) -> jint {
@@ -144,7 +144,7 @@ pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_na
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_nativeGetBuiltinVoicesJson(
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeGetBuiltinVoicesJson(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
 ) -> jstring {
@@ -160,7 +160,7 @@ pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_na
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_nativeSynthesizePcm16(
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeSynthesizePcm16(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
     text: JString<'_>,
@@ -210,7 +210,7 @@ pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_na
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_nativeSynthesizeStream(
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeSynthesizeStream(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
     text: JString<'_>,
@@ -281,7 +281,7 @@ pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_na
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_nativeCancelTts(
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeCancelTts(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
 ) {
@@ -292,7 +292,7 @@ pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_na
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_nativeLoadStt(
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeLoadStt(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
     model_dir: JString<'_>,
@@ -308,7 +308,7 @@ pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_na
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_nativeUnloadStt(
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeUnloadStt(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
 ) {
@@ -319,7 +319,7 @@ pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_na
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_nativeIsSttLoaded(
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeIsSttLoaded(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
 ) -> jboolean {
@@ -329,7 +329,7 @@ pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_na
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_nativeTranscribePcm16k(
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeTranscribePcm16k(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
     samples: JFloatArray<'_>,
@@ -362,7 +362,7 @@ pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_na
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_nativeValidateGgufHeader(
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeValidateGgufHeader(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
     path: JString<'_>,
@@ -377,7 +377,7 @@ pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_na
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_nativeChunkText(
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeChunkText(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
     text: JString<'_>,
@@ -404,7 +404,7 @@ pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_na
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_nativeRewriteForSpeech(
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeRewriteForSpeech(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
     text: JString<'_>,
@@ -419,7 +419,7 @@ pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_na
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_nativeVadPush(
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeVadPush(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
     samples: JFloatArray<'_>,
@@ -453,7 +453,7 @@ pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_na
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_nativeVadReset(
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeVadReset(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
 ) {
@@ -464,7 +464,7 @@ pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_na
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_nativeOboeStartPlayback(
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeOboeStartPlayback(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
     sample_rate: jint,
@@ -487,7 +487,7 @@ pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_na
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_nativeOboePushSamples(
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeOboePushSamples(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
     samples: JFloatArray<'_>,
@@ -511,7 +511,7 @@ pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_na
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_nativeOboeFlushPlayback(
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeOboeFlushPlayback(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
 ) -> jboolean {
@@ -522,7 +522,7 @@ pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_na
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_nativeOboeDrainPlayback(
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeOboeDrainPlayback(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
 ) {
@@ -533,7 +533,7 @@ pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_na
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_nativeOboeStopPlayback(
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeOboeStopPlayback(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
 ) {
@@ -544,7 +544,7 @@ pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_na
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_nativeOboeStartCapture(
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeOboeStartCapture(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
     sample_rate: jint,
@@ -567,7 +567,7 @@ pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_na
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_nativeOboePollCapture(
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeOboePollCapture(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
     max_chunks: jint,
@@ -586,7 +586,7 @@ pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_na
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_nativeOboeDrainCapture(
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeOboeDrainCapture(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
 ) -> jint {
@@ -596,7 +596,7 @@ pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_na
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_nativeOboeStopCapture(
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeOboeStopCapture(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
 ) {
@@ -607,7 +607,7 @@ pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_na
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_nativeTrimMemory(
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeTrimMemory(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
     level: jint,
@@ -619,7 +619,7 @@ pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_na
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_phonon_pocket_nativebridge_PhononNativeBridge_nativeRunBenchmark(
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeRunBenchmark(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
     tts_dir: JString<'_>,

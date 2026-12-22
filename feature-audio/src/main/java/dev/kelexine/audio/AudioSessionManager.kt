@@ -1,7 +1,7 @@
 // Author: kelexine <https://github.com/kelexine>
 // Purpose: Audio focus manager and Bluetooth/wired audio route monitor handling calls, focus loss, and noisy unplugs.
 
-package com.phonon.pocket.audio
+package dev.kelexine.audio
 
 import android.content.BroadcastReceiver
 import android.content.Context

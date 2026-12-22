@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-  namespace = "com.phonon.pocket.nativebridge"
+  namespace = "dev.kelexine.nativebridge"
   compileSdk = 37
 
   defaultConfig {
@@ -28,7 +28,6 @@ dependencies {
   implementation(libs.androidx.core.ktx)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.kotlinx.coroutines.android)
-  implementation(libs.moshi.kotlin)
 
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)

@@ -1,7 +1,7 @@
 // Author: kelexine <https://github.com/kelexine>
 // Purpose: Custom bundled Google Fonts typography (Space Grotesk, Plus Jakarta Sans, JetBrains Mono).
 
-package com.example.ui.theme
+package dev.kelexine.ui.theme
 
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
@@ -9,7 +9,7 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-import com.example.R
+import dev.kelexine.R
 
 val SpaceGroteskFamily = FontFamily(
     Font(R.font.space_grotesk, FontWeight.Normal),

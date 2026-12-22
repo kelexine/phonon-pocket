@@ -1,41 +1,43 @@
 // Author: kelexine <https://github.com/kelexine>
 // Purpose: Main MVVM ViewModel orchestrating push-to-talk voice chat, barge-in, TTS studio, models, and benchmarks.
 
-package com.example.viewmodel
+package dev.kelexine.viewmodel
 
 import android.app.Application
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.data.AppSettings
-import com.example.data.AppSettingsStore
-import com.phonon.pocket.audio.AudioBackendKind
-import com.phonon.pocket.audio.AudioInterruptionReason
-import com.phonon.pocket.audio.AudioRouteType
-import com.phonon.pocket.audio.AudioSessionManager
-import com.phonon.pocket.audio.PhononAudioPlayer
-import com.phonon.pocket.audio.PushToTalkRecorder
-import com.phonon.pocket.audio.computeAudioRms
-import com.phonon.pocket.llm.ChatMessage
-import com.phonon.pocket.llm.ConversationHistoryManager
-import com.phonon.pocket.llm.LlmEndpointConfig
-import com.phonon.pocket.llm.LlmProvider
-import com.phonon.pocket.llm.LlmStreamEvent
-import com.phonon.pocket.llm.OpenAiCompatibleProvider
-import com.phonon.pocket.models.ModelBundleId
-import com.phonon.pocket.models.ModelCatalog
-import com.phonon.pocket.models.ModelIntegrityValidator
-import com.phonon.pocket.models.ModelManager
-import com.phonon.pocket.models.ModelStatus
-import com.phonon.pocket.models.StorageQuotaReport
-import com.phonon.pocket.nativebridge.BenchmarkMetrics
-import com.phonon.pocket.nativebridge.EngineLoadState
-import com.phonon.pocket.nativebridge.NativeAudioChunkCallback
-import com.phonon.pocket.nativebridge.PhononEngineManager
-import com.phonon.pocket.nativebridge.SpeechRuntime
-import com.phonon.pocket.nativebridge.VoiceProfile
-import com.phonon.pocket.ttsservice.TtsServicePreferences
+import dev.kelexine.data.AppSettings
+import dev.kelexine.data.AppSettingsStore
+import dev.kelexine.audio.AudioBackendKind
+import dev.kelexine.audio.AudioInterruptionReason
+import dev.kelexine.audio.AudioRouteType
+import dev.kelexine.audio.AudioSessionManager
+import dev.kelexine.audio.PhononAudioPlayer
+import dev.kelexine.audio.PushToTalkRecorder
+import dev.kelexine.audio.computeAudioRms
+import dev.kelexine.llm.ChatMessage
+import dev.kelexine.llm.ConversationHistoryManager
+import dev.kelexine.llm.LlmEndpointConfig
+import dev.kelexine.llm.LlmEndpointValidator
+import dev.kelexine.llm.LlmProvider
+import dev.kelexine.llm.LlmProviderType
+import dev.kelexine.llm.LlmStreamEvent
+import dev.kelexine.llm.OpenAiCompatibleProvider
+import dev.kelexine.models.ModelBundleId
+import dev.kelexine.models.ModelCatalog
+import dev.kelexine.models.ModelIntegrityValidator
+import dev.kelexine.models.ModelManager
+import dev.kelexine.models.ModelStatus
+import dev.kelexine.models.StorageQuotaReport
+import dev.kelexine.nativebridge.BenchmarkMetrics
+import dev.kelexine.nativebridge.EngineLoadState
+import dev.kelexine.nativebridge.NativeAudioChunkCallback
+import dev.kelexine.nativebridge.PhononEngineManager
+import dev.kelexine.nativebridge.SpeechRuntime
+import dev.kelexine.nativebridge.VoiceProfile
+import dev.kelexine.ttsservice.TtsServicePreferences
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -121,6 +123,7 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
 
   init {
     audioSession.startMonitoring()
+    viewModelScope.launch { settingsStore.migrateLegacySecretsIfNeeded() }
     observeStreams()
     refreshModelsAndStorage()
   }
@@ -380,7 +383,8 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   private suspend fun runLlmAndStreamSpeech(userText: String) {
-    val cfg = _uiState.value.settings.llmConfig
+    val baseCfg = _uiState.value.settings.llmConfig
+    val cfg = baseCfg.copy(apiKey = settingsStore.loadProviderApiKey(baseCfg.providerType))
     val selectedVoice = _uiState.value.settings.selectedVoice
 
     if (conversationHistory.isEmpty() && cfg.systemPrompt.isNotBlank()) {
@@ -648,7 +652,7 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
   fun startOrResumeDownload(id: ModelBundleId, forceRedownload: Boolean = false) {
     if (downloadJobs[id]?.isActive == true) return
     val spec = ModelCatalog.findById(id)
-    val token = _uiState.value.settings.hfToken
+    val token = settingsStore.loadHfToken()
     downloadJobs[id] = viewModelScope.launch {
       val result = modelManager.downloadBundle(spec, hfToken = token, forceRedownload = forceRedownload)
       result.onSuccess {
@@ -675,13 +679,45 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
   // --- Settings & Benchmarks ---
 
   fun saveHfToken(token: String) {
-    viewModelScope.launch { settingsStore.saveHfToken(token) }
+    viewModelScope.launch {
+      settingsStore.saveHfToken(token)
+      _uiState.update { it.copy(statusBanner = "Hugging Face token encrypted and saved.") }
+    }
+  }
+
+  fun deleteHfToken() {
+    viewModelScope.launch {
+      settingsStore.deleteHfToken()
+      _uiState.update { it.copy(statusBanner = "Hugging Face token deleted.") }
+    }
+  }
+
+  fun saveProviderApiKey(provider: LlmProviderType, apiKey: String) {
+    viewModelScope.launch {
+      settingsStore.saveProviderApiKey(provider, apiKey)
+      _uiState.update { it.copy(statusBanner = "${provider.displayName} API key encrypted and saved.") }
+    }
+  }
+
+  fun deleteProviderApiKey(provider: LlmProviderType) {
+    viewModelScope.launch {
+      settingsStore.deleteProviderApiKey(provider)
+      _uiState.update { it.copy(statusBanner = "${provider.displayName} API key deleted.") }
+    }
   }
 
   fun saveLlmConfig(config: LlmEndpointConfig) {
+    val urlToValidate = LlmEndpointValidator.resolvedUrl(config)
+    val validation = LlmEndpointValidator.validate(config.providerType, urlToValidate)
+    if (validation.isFailure) {
+      _uiState.update {
+        it.copy(statusBanner = validation.exceptionOrNull()?.message ?: "Invalid endpoint URL.")
+      }
+      return
+    }
     viewModelScope.launch {
-      settingsStore.saveLlmConfig(config)
-      _uiState.update { it.copy(statusBanner = "Saved LLM endpoint configuration.") }
+      settingsStore.saveLlmConfig(config.copy(baseUrl = validation.getOrThrow(), apiKey = ""))
+      _uiState.update { it.copy(statusBanner = "Saved ${config.providerType.displayName} configuration.") }
     }
   }
 

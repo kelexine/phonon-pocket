@@ -1,7 +1,7 @@
 // Author: kelexine <https://github.com/kelexine>
 // Purpose: Model catalog, file manifests, SHA-256 verification metadata, and full model/dependency license registry.
 
-package com.phonon.pocket.models
+package dev.kelexine.models
 
 /** Identifier for downloadable speech model bundles in Phonon Pocket. */
 enum class ModelBundleId(val dirName: String) {

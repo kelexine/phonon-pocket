@@ -1,7 +1,7 @@
 // Author: kelexine <https://github.com/kelexine>
 // Purpose: Push-to-talk Voice Chat screen with live acoustic waveform, barge-in, thinking foldouts, and audio telemetry.
 
-package com.example.ui.screens
+package dev.kelexine.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -37,6 +37,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.BluetoothAudio
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
@@ -47,7 +48,6 @@ import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -82,12 +82,12 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import com.example.R
-import com.example.viewmodel.ChatBubble
-import com.example.viewmodel.PhononUiState
-import com.example.viewmodel.VoiceTurnPhase
-import com.phonon.pocket.audio.AudioRouteType
-import com.phonon.pocket.nativebridge.EngineLoadState
+import dev.kelexine.R
+import dev.kelexine.viewmodel.ChatBubble
+import dev.kelexine.viewmodel.PhononUiState
+import dev.kelexine.viewmodel.VoiceTurnPhase
+import dev.kelexine.audio.AudioRouteType
+import dev.kelexine.nativebridge.EngineLoadState
 import kotlin.math.abs
 import kotlin.math.sin
 
@@ -314,7 +314,7 @@ private fun RouteChip(route: AudioRouteType) {
   val icon = when (route) {
     AudioRouteType.BLUETOOTH -> Icons.Default.BluetoothAudio
     AudioRouteType.WIRED_HEADSET -> Icons.Default.Headphones
-    AudioRouteType.SPEAKER, AudioRouteType.EARPIECE -> Icons.Default.VolumeUp
+    AudioRouteType.SPEAKER, AudioRouteType.EARPIECE -> Icons.AutoMirrored.Filled.VolumeUp
   }
   Surface(
     color = MaterialTheme.colorScheme.primaryContainer,

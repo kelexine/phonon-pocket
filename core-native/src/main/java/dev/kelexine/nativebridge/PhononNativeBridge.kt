@@ -1,7 +1,7 @@
 // Author: kelexine <https://github.com/kelexine>
 // Purpose: Panic-safe JNI bridge to libphonon_pocket_jni.so (phonon-core + Oboe).
 
-package com.phonon.pocket.nativebridge
+package dev.kelexine.nativebridge
 
 import android.util.Log
 

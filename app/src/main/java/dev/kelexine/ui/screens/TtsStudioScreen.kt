@@ -1,7 +1,7 @@
 // Author: kelexine <https://github.com/kelexine>
 // Purpose: Android System TextToSpeechService control screen, 9-voice Phonon selector, and speech sandbox.
 
-package com.example.ui.screens
+package dev.kelexine.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -45,10 +45,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import com.example.R
-import com.example.viewmodel.PhononUiState
-import com.phonon.pocket.nativebridge.EngineLoadState
-import com.phonon.pocket.nativebridge.VoiceProfile
+import dev.kelexine.R
+import dev.kelexine.viewmodel.PhononUiState
+import dev.kelexine.nativebridge.EngineLoadState
+import dev.kelexine.nativebridge.VoiceProfile
 
 @Composable
 fun TtsStudioScreen(

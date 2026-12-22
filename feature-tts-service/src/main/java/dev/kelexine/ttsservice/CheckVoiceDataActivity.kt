@@ -1,15 +1,15 @@
 // Author: kelexine <https://github.com/kelexine>
 // Purpose: Handles ACTION_CHECK_TTS_DATA so Android system TTS settings discover Phonon Pocket voices.
 
-package com.phonon.pocket.ttsservice
+package dev.kelexine.ttsservice
 
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
-import com.phonon.pocket.models.ModelCatalog
-import com.phonon.pocket.models.ModelIntegrityResult
-import com.phonon.pocket.models.ModelIntegrityValidator
+import dev.kelexine.models.ModelCatalog
+import dev.kelexine.models.ModelIntegrityResult
+import dev.kelexine.models.ModelIntegrityValidator
 
 class CheckVoiceDataActivity : Activity() {
   override fun onCreate(savedInstanceState: Bundle?) {

@@ -1,11 +1,11 @@
 // Author: kelexine <https://github.com/kelexine>
 // Purpose: Model integrity validator (GGUF magic/header, JSON syntax, SHA-256 checksums, storage checks).
 
-package com.phonon.pocket.models
+package dev.kelexine.models
 
 import android.os.StatFs
-import com.phonon.pocket.nativebridge.PhononEngineManager
-import com.phonon.pocket.nativebridge.SpeechRuntime
+import dev.kelexine.nativebridge.PhononEngineManager
+import dev.kelexine.nativebridge.SpeechRuntime
 import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream

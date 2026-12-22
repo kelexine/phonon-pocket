@@ -1,7 +1,7 @@
 // Author: kelexine <https://github.com/kelexine>
 // Purpose: Low-latency Oboe playback & capture controller with Android AudioTrack/AudioRecord fallback and barge-in.
 
-package com.phonon.pocket.audio
+package dev.kelexine.audio
 
 import android.annotation.SuppressLint
 import android.media.AudioAttributes
@@ -10,7 +10,7 @@ import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.util.Log
-import com.phonon.pocket.nativebridge.PhononNativeBridge
+import dev.kelexine.nativebridge.PhononNativeBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow

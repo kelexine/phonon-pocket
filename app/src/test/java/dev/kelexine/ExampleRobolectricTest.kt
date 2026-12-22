@@ -1,7 +1,7 @@
 // Author: kelexine <https://github.com/kelexine>
 // Purpose: Robolectric UI and integration tests for Phonon Pocket MainActivity and navigation flows.
 
-package com.example
+package dev.kelexine
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed

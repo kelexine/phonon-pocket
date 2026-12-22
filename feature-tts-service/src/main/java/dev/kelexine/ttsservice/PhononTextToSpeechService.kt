@@ -1,7 +1,7 @@
 // Author: kelexine <https://github.com/kelexine>
 // Purpose: Android system TextToSpeechService streaming on-device Phonon TTS audio to TalkBack and all apps.
 
-package com.phonon.pocket.ttsservice
+package dev.kelexine.ttsservice
 
 import android.content.Context
 import android.media.AudioFormat
@@ -11,13 +11,13 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.TextToSpeechService
 import android.speech.tts.Voice
 import android.util.Log
-import com.phonon.pocket.models.ModelBundleId
-import com.phonon.pocket.models.ModelCatalog
-import com.phonon.pocket.models.ModelIntegrityResult
-import com.phonon.pocket.models.ModelIntegrityValidator
-import com.phonon.pocket.nativebridge.NativeAudioChunkCallback
-import com.phonon.pocket.nativebridge.PhononEngineManager
-import com.phonon.pocket.nativebridge.SpeechRuntime
+import dev.kelexine.models.ModelBundleId
+import dev.kelexine.models.ModelCatalog
+import dev.kelexine.models.ModelIntegrityResult
+import dev.kelexine.models.ModelIntegrityValidator
+import dev.kelexine.nativebridge.NativeAudioChunkCallback
+import dev.kelexine.nativebridge.PhononEngineManager
+import dev.kelexine.nativebridge.SpeechRuntime
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.util.Locale

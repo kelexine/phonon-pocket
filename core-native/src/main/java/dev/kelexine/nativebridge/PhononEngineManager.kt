@@ -1,7 +1,7 @@
 // Author: kelexine <https://github.com/kelexine>
 // Purpose: Process-wide engine lifecycle coordinator keeping Phonon TTS & Moonshine STT hot in memory.
 
-package com.phonon.pocket.nativebridge
+package dev.kelexine.nativebridge
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow

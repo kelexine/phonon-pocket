@@ -1,7 +1,7 @@
 // Author: kelexine <https://github.com/kelexine>
 // Purpose: Resumable HTTP Range model downloader with SHA-256 checksums, partial recovery, and safe deletion.
 
-package com.phonon.pocket.models
+package dev.kelexine.models
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers

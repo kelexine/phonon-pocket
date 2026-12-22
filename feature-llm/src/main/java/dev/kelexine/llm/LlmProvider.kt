@@ -1,7 +1,7 @@
 // Author: kelexine <https://github.com/kelexine>
-// Purpose: Extensible LLM provider contract, OpenAI-compatible streaming client, SSE parser, and history manager.
+// Purpose: Internal LLM providers (OpenAI, Anthropic, Gemini, loopback-only Local), strict host validation, and SSE streaming.
 
-package com.phonon.pocket.llm
+package dev.kelexine.llm
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -16,7 +16,114 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.net.URI
 import java.util.concurrent.TimeUnit
+
+/** Supported internal LLM providers with locked canonical hosts. */
+enum class LlmProviderType(
+  val id: String,
+  val displayName: String,
+  val defaultEndpoint: String,
+  val allowedHosts: Set<String>,
+  val defaultModel: String,
+  val requiresHttps: Boolean,
+  val requiresApiKey: Boolean,
+) {
+  OPENAI(
+    id = "openai",
+    displayName = "OpenAI",
+    defaultEndpoint = "https://api.openai.com/v1/chat/completions",
+    allowedHosts = setOf("api.openai.com"),
+    defaultModel = "gpt-4o-mini",
+    requiresHttps = true,
+    requiresApiKey = true,
+  ),
+  ANTHROPIC(
+    id = "anthropic",
+    displayName = "Anthropic",
+    defaultEndpoint = "https://api.anthropic.com/v1/messages",
+    allowedHosts = setOf("api.anthropic.com"),
+    defaultModel = "claude-sonnet-4-20250514",
+    requiresHttps = true,
+    requiresApiKey = true,
+  ),
+  GEMINI(
+    id = "gemini",
+    displayName = "Gemini",
+    defaultEndpoint = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+    allowedHosts = setOf("generativelanguage.googleapis.com"),
+    defaultModel = "gemini-2.5-flash",
+    requiresHttps = true,
+    requiresApiKey = true,
+  ),
+  NVIDIA_NIM(
+    id = "nvidia-nim",
+    displayName = "NVIDIA NIM",
+    defaultEndpoint = "https://integrate.api.nvidia.com/v1/chat/completions",
+    allowedHosts = setOf("integrate.api.nvidia.com"),
+    defaultModel = "meta/llama-3.1-8b-instruct",
+    requiresHttps = true,
+    requiresApiKey = true,
+  ),
+  LOCAL(
+    id = "local",
+    displayName = "Local",
+    defaultEndpoint = "http://127.0.0.1:8080/v1/chat/completions",
+    allowedHosts = setOf("127.0.0.1", "localhost", "::1"),
+    defaultModel = "local-model",
+    requiresHttps = false,
+    requiresApiKey = false,
+  );
+
+  companion object {
+    fun fromId(id: String?): LlmProviderType =
+      entries.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) } ?: OPENAI
+  }
+}
+
+/** Strict sans-IO validator ensuring cloud traffic only hits locked provider hosts and local traffic stays on loopback. */
+object LlmEndpointValidator {
+  private val BLOCKED_WILDCARD_HOSTS = setOf("0.0.0.0", "::", "[::]")
+
+  fun validate(providerType: LlmProviderType, rawUrl: String): Result<String> {
+    val trimmed = rawUrl.trim()
+    val uri = runCatching { URI(trimmed) }.getOrElse {
+      return Result.failure(IllegalArgumentException("Invalid LLM endpoint URL: ${it.message}"))
+    }
+    val scheme = uri.scheme?.lowercase()
+      ?: return Result.failure(IllegalArgumentException("LLM endpoint URL must include a scheme"))
+    if (providerType.requiresHttps && scheme != "https") {
+      return Result.failure(IllegalArgumentException("${providerType.displayName} endpoint must use https://"))
+    }
+    if (scheme != "http" && scheme != "https") {
+      return Result.failure(IllegalArgumentException("LLM endpoint URL must start with http:// or https://"))
+    }
+    if (!uri.userInfo.isNullOrEmpty()) {
+      return Result.failure(IllegalArgumentException("LLM endpoint URL must not contain embedded credentials"))
+    }
+    val rawHost = uri.host?.lowercase()?.removeSurrounding("[", "]")
+      ?: return Result.failure(IllegalArgumentException("LLM endpoint URL must include a valid host"))
+    if (rawHost in BLOCKED_WILDCARD_HOSTS) {
+      return Result.failure(IllegalArgumentException("Wildcard host '$rawHost' is blocked; use 127.0.0.1 or localhost"))
+    }
+    if (rawHost !in providerType.allowedHosts) {
+      val allowed = providerType.allowedHosts.joinToString(", ")
+      return Result.failure(
+        IllegalArgumentException(
+          "Host '$rawHost' is not permitted for ${providerType.displayName}; allowed: $allowed",
+        ),
+      )
+    }
+    return Result.success(trimmed)
+  }
+
+  fun resolvedUrl(config: LlmEndpointConfig): String =
+    if (config.providerType == LlmProviderType.LOCAL) {
+      config.baseUrl.ifBlank { LlmProviderType.LOCAL.defaultEndpoint }.trim()
+    } else {
+      config.providerType.defaultEndpoint
+    }
+}
 
 /** Single turn in an LLM conversation history. */
 data class ChatMessage(
@@ -24,18 +131,20 @@ data class ChatMessage(
   val content: String,
 )
 
-/** Configuration for an OpenAI-compatible (or custom) LLM provider endpoint. */
+/** Configuration for an internal LLM provider endpoint. Never persist plaintext apiKey in DataStore. */
 data class LlmEndpointConfig(
-  val providerId: String = "openai-compatible",
-  val displayName: String = "OpenAI-Compatible",
-  val baseUrl: String = "http://127.0.0.1:8081/v1/chat/completions",
-  val model: String = "local-model",
+  val providerType: LlmProviderType = LlmProviderType.OPENAI,
+  val baseUrl: String = providerType.defaultEndpoint,
+  val model: String = providerType.defaultModel,
   val apiKey: String = "",
   val systemPrompt: String = "You are Phonon Pocket, a concise, helpful on-device voice assistant. Respond naturally for speech without markdown clutter.",
   val maxHistoryMessages: Int = 24,
   val idleTimeoutMs: Long = 30_000L,
   val connectTimeoutMs: Long = 10_000L,
-)
+) {
+  val providerId: String get() = providerType.id
+  val displayName: String get() = providerType.displayName
+}
 
 /** Events emitted while streaming a completion from an LLM provider. */
 sealed interface LlmStreamEvent {
@@ -43,7 +152,7 @@ sealed interface LlmStreamEvent {
   data class Completed(val fullText: String) : LlmStreamEvent
 }
 
-/** Provider interface allowing OpenAI-compatible endpoints first and additional backends later. */
+/** Provider interface for streaming chat completions. */
 interface LlmProvider {
   val providerId: String
   fun streamChat(
@@ -52,7 +161,7 @@ interface LlmProvider {
   ): Flow<LlmStreamEvent>
 }
 
-/** Pure SSE parser mirroring `phonon-tts/src/llm/sse.rs` semantics. */
+/** Pure SSE parser for OpenAI / Gemini OpenAI-compatible chat completions streams. */
 object OpenAiSseParser {
   sealed interface ParsedLine {
     data class Delta(val content: String) : ParsedLine
@@ -76,6 +185,30 @@ object OpenAiSseParser {
       }
       if (content.isNotEmpty()) ParsedLine.Delta(content) else ParsedLine.Ignore
     }.getOrDefault(ParsedLine.Ignore)
+  }
+}
+
+/** Pure SSE parser for Anthropic `/v1/messages` streaming events. */
+object AnthropicSseParser {
+  fun parseLine(line: String): OpenAiSseParser.ParsedLine {
+    if (!line.startsWith("data:")) return OpenAiSseParser.ParsedLine.Ignore
+    val payload = line.removePrefix("data:").trim()
+    return runCatching {
+      val json = JSONObject(payload)
+      when (json.optString("type")) {
+        "message_stop" -> OpenAiSseParser.ParsedLine.Done
+        "content_block_delta" -> {
+          val delta = json.optJSONObject("delta") ?: return OpenAiSseParser.ParsedLine.Ignore
+          if (delta.optString("type") == "text_delta") {
+            val text = delta.optString("text", "")
+            if (text.isNotEmpty()) OpenAiSseParser.ParsedLine.Delta(text) else OpenAiSseParser.ParsedLine.Ignore
+          } else {
+            OpenAiSseParser.ParsedLine.Ignore
+          }
+        }
+        else -> OpenAiSseParser.ParsedLine.Ignore
+      }
+    }.getOrDefault(OpenAiSseParser.ParsedLine.Ignore)
   }
 }
 
@@ -160,55 +293,54 @@ object ConversationHistoryManager {
   }
 }
 
-/** Streaming OpenAI-compatible `/v1/chat/completions` client with idle timeouts and instant cancellation. */
+/** Unified streaming LLM client locked to internal provider allowlists with redirects disabled. */
 class OpenAiCompatibleProvider(
   private val clientFactory: (LlmEndpointConfig) -> OkHttpClient = { cfg ->
     OkHttpClient.Builder()
       .connectTimeout(cfg.connectTimeoutMs, TimeUnit.MILLISECONDS)
       .readTimeout(cfg.idleTimeoutMs, TimeUnit.MILLISECONDS)
       .writeTimeout(15, TimeUnit.SECONDS)
+      .followRedirects(false)
+      .followSslRedirects(false)
       .build()
   },
 ) : LlmProvider {
-  override val providerId: String = "openai-compatible"
+  override val providerId: String = "internal-router"
+
+  companion object {
+    private const val ANTHROPIC_VERSION = "2023-06-01"
+    private const val ANTHROPIC_DEFAULT_MAX_TOKENS = 1024
+    private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+  }
 
   override fun streamChat(
     config: LlmEndpointConfig,
     messages: List<ChatMessage>,
   ): Flow<LlmStreamEvent> = flow {
-    require(config.baseUrl.startsWith("http://") || config.baseUrl.startsWith("https://")) {
-      "LLM endpoint URL must start with http:// or https://"
-    }
-    val payload = JSONObject().apply {
-      put("model", config.model.ifBlank { "local-model" })
-      put("stream", true)
-      val arr = JSONArray()
-      messages.forEach { msg ->
-        arr.put(JSONObject().apply {
-          put("role", msg.role)
-          put("content", msg.content)
-        })
-      }
-      put("messages", arr)
+    val targetUrl = LlmEndpointValidator
+      .validate(config.providerType, LlmEndpointValidator.resolvedUrl(config))
+      .getOrThrow()
+
+    if (config.providerType.requiresApiKey && config.apiKey.isBlank()) {
+      throw IllegalArgumentException("${config.providerType.displayName} API key is required.")
     }
 
-    val reqBuilder = Request.Builder()
-      .url(config.baseUrl.trim())
-      .header("Accept", "text/event-stream")
-      .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-    if (config.apiKey.isNotBlank()) {
-      reqBuilder.header("Authorization", "Bearer ${config.apiKey.trim()}")
-    }
-
-    val call = clientFactory(config).newCall(reqBuilder.build())
+    val request = buildRequest(config, targetUrl, messages)
+    val call = clientFactory(config).newCall(request)
     val fullReply = StringBuilder()
     val thinkFilter = ThinkTagFilter()
+    val parseLine: (String) -> OpenAiSseParser.ParsedLine =
+      if (config.providerType == LlmProviderType.ANTHROPIC) {
+        AnthropicSseParser::parseLine
+      } else {
+        OpenAiSseParser::parseLine
+      }
 
     try {
       call.execute().use { response ->
         if (!response.isSuccessful) {
           val errText = response.body?.string()?.take(300).orEmpty()
-          throw IOException("LLM endpoint returned HTTP ${response.code}: $errText")
+          throw IOException("${config.providerType.displayName} returned HTTP ${response.code}: $errText")
         }
         val source = response.body?.source() ?: throw IOException("LLM endpoint returned empty stream")
         var done = false
@@ -217,7 +349,7 @@ class OpenAiCompatibleProvider(
             source.readUtf8Line()
           } ?: break
 
-          when (val parsed = OpenAiSseParser.parseLine(line)) {
+          when (val parsed = parseLine(line)) {
             is OpenAiSseParser.ParsedLine.Delta -> {
               for (ev in thinkFilter.push(parsed.content)) {
                 if (!ev.isReasoning) fullReply.append(ev.text)
@@ -239,4 +371,65 @@ class OpenAiCompatibleProvider(
       throw ce
     }
   }.flowOn(Dispatchers.IO)
+
+  private fun buildRequest(
+    config: LlmEndpointConfig,
+    targetUrl: String,
+    messages: List<ChatMessage>,
+  ): Request {
+    val reqBuilder = Request.Builder()
+      .url(targetUrl)
+      .header("Accept", "text/event-stream")
+
+    val payload = if (config.providerType == LlmProviderType.ANTHROPIC) {
+      reqBuilder
+        .header("x-api-key", config.apiKey.trim())
+        .header("anthropic-version", ANTHROPIC_VERSION)
+      buildAnthropicPayload(config, messages)
+    } else {
+      if (config.apiKey.isNotBlank()) {
+        reqBuilder.header("Authorization", "Bearer ${config.apiKey.trim()}")
+      }
+      buildOpenAiPayload(config, messages)
+    }
+
+    return reqBuilder
+      .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+      .build()
+  }
+
+  private fun buildOpenAiPayload(config: LlmEndpointConfig, messages: List<ChatMessage>): JSONObject =
+    JSONObject().apply {
+      put("model", config.model.ifBlank { config.providerType.defaultModel })
+      put("stream", true)
+      val arr = JSONArray()
+      messages.forEach { msg ->
+        arr.put(JSONObject().apply {
+          put("role", msg.role)
+          put("content", msg.content)
+        })
+      }
+      put("messages", arr)
+    }
+
+  private fun buildAnthropicPayload(config: LlmEndpointConfig, messages: List<ChatMessage>): JSONObject {
+    val systemText = messages.filter { it.role == "system" }.joinToString("\n\n") { it.content }
+    val turns = messages.filter { it.role != "system" }
+    return JSONObject().apply {
+      put("model", config.model.ifBlank { config.providerType.defaultModel })
+      put("max_tokens", ANTHROPIC_DEFAULT_MAX_TOKENS)
+      put("stream", true)
+      if (systemText.isNotBlank()) {
+        put("system", systemText)
+      }
+      val arr = JSONArray()
+      turns.forEach { msg ->
+        arr.put(JSONObject().apply {
+          put("role", msg.role)
+          put("content", msg.content)
+        })
+      }
+      put("messages", arr)
+    }
+  }
 }

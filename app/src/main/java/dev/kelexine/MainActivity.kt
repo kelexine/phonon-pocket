@@ -1,7 +1,7 @@
 // Author: kelexine <https://github.com/kelexine>
 // Purpose: Edge-to-edge MainActivity with adaptive NavigationBar/NavigationRail, mic permission flow, and lifecycle audio release.
 
-package com.example
+package dev.kelexine
 
 import android.Manifest
 import android.content.Intent
@@ -53,12 +53,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.ui.screens.ModelsScreen
-import com.example.ui.screens.SettingsLabScreen
-import com.example.ui.screens.TtsStudioScreen
-import com.example.ui.screens.VoiceChatScreen
-import com.example.ui.theme.PhononPocketTheme
-import com.example.viewmodel.PhononViewModel
+import dev.kelexine.ui.screens.ModelsScreen
+import dev.kelexine.ui.screens.SettingsLabScreen
+import dev.kelexine.ui.screens.TtsStudioScreen
+import dev.kelexine.ui.screens.VoiceChatScreen
+import dev.kelexine.ui.theme.PhononPocketTheme
+import dev.kelexine.viewmodel.PhononViewModel
 
 enum class PhononDestination(
   val route: String,
@@ -238,6 +238,7 @@ fun PhononPocketApp(
               onDeleteModel = { viewModel.deleteModel(it) },
               onRefreshModels = { viewModel.refreshModelsAndStorage() },
               onSaveHfToken = { viewModel.saveHfToken(it) },
+              onDeleteHfToken = { viewModel.deleteHfToken() },
               onPreloadTts = { viewModel.preloadTts() },
               onPreloadStt = { viewModel.preloadStt() },
             )
@@ -245,6 +246,8 @@ fun PhononPocketApp(
             PhononDestination.SETTINGS -> SettingsLabScreen(
               state = uiState,
               onSaveLlmConfig = { viewModel.saveLlmConfig(it) },
+              onSaveApiKey = { provider, key -> viewModel.saveProviderApiKey(provider, key) },
+              onDeleteApiKey = { provider -> viewModel.deleteProviderApiKey(provider) },
               onRunBenchmark = { viewModel.runOnDeviceBenchmark(it) },
             )
           }

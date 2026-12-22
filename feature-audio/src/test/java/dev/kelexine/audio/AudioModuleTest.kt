@@ -1,7 +1,7 @@
 // Author: kelexine <https://github.com/kelexine>
 // Purpose: Unit and Robolectric tests for :feature-audio (AudioSessionManager focus/noisy interruptions, PCM conversion, RMS metering).
 
-package com.phonon.pocket.audio
+package dev.kelexine.audio
 
 import android.content.Context
 import android.content.Intent

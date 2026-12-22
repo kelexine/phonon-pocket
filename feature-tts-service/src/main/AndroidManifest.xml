@@ -5,7 +5,7 @@
 
     <application>
         <service
-            android:name="com.phonon.pocket.ttsservice.PhononTextToSpeechService"
+            android:name="dev.kelexine.ttsservice.PhononTextToSpeechService"
             android:exported="true"
             android:label="@string/phonon_tts_service_label">
             <intent-filter>
@@ -18,7 +18,7 @@
         </service>
 
         <activity
-            android:name="com.phonon.pocket.ttsservice.CheckVoiceDataActivity"
+            android:name="dev.kelexine.ttsservice.CheckVoiceDataActivity"
             android:exported="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>

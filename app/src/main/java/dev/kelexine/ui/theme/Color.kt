@@ -1,7 +1,7 @@
 // Author: kelexine <https://github.com/kelexine>
 // Purpose: Phonon Pocket precision studio obsidian, cyan, and amber color palette.
 
-package com.example.ui.theme
+package dev.kelexine.ui.theme
 
 import androidx.compose.ui.graphics.Color
 

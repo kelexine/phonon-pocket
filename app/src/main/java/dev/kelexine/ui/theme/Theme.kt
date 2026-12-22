@@ -1,7 +1,7 @@
 // Author: kelexine <https://github.com/kelexine>
 // Purpose: Phonon Pocket Material 3 theme defaulting to high-craft Obsidian Acoustic Dark aesthetic.
 
-package com.example.ui.theme
+package dev.kelexine.ui.theme
 
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme

@@ -1,7 +1,7 @@
 // Author: kelexine <https://github.com/kelexine>
 // Purpose: On-device model manager UI with resumable HTTP Range downloads, SHA-256 verification, storage quota, and deletion.
 
-package com.example.ui.screens
+package dev.kelexine.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
@@ -55,15 +56,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import com.example.viewmodel.PhononUiState
-import com.phonon.pocket.models.ModelBundleId
-import com.phonon.pocket.models.ModelBundleSpec
-import com.phonon.pocket.models.ModelCatalog
-import com.phonon.pocket.models.ModelStatus
-import com.phonon.pocket.nativebridge.EngineLoadState
+import dev.kelexine.viewmodel.PhononUiState
+import dev.kelexine.models.ModelBundleId
+import dev.kelexine.models.ModelBundleSpec
+import dev.kelexine.models.ModelCatalog
+import dev.kelexine.models.ModelStatus
+import dev.kelexine.nativebridge.EngineLoadState
 import java.util.Locale
 
 @Composable
@@ -74,11 +76,13 @@ fun ModelsScreen(
   onDeleteModel: (ModelBundleId) -> Unit,
   onRefreshModels: () -> Unit,
   onSaveHfToken: (String) -> Unit,
+  onDeleteHfToken: () -> Unit,
   onPreloadTts: () -> Unit,
   onPreloadStt: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  var tokenDraft by remember(state.settings.hfToken) { mutableStateOf(state.settings.hfToken) }
+  var tokenDraft by remember { mutableStateOf("") }
+  var editingToken by remember { mutableStateOf(false) }
   var showToken by remember { mutableStateOf(false) }
   var pendingDeleteSpec by remember { mutableStateOf<ModelBundleSpec?>(null) }
 
@@ -225,41 +229,104 @@ fun ModelsScreen(
             )
           }
           Text(
-            text = "Required for gated Phonon TTS weights (gradium/phonon-4.5m-en-9voices). Stored locally on this device only; Moonshine STT requires no token.",
+            text = "Required for gated Phonon TTS weights (gradium/phonon-4.5m-en-9voices). Encrypted in Android Keystore inside the app sandbox; Moonshine STT requires no token.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            OutlinedTextField(
-              value = tokenDraft,
-              onValueChange = { tokenDraft = it },
-              label = { Text("hf_… token") },
-              singleLine = true,
-              visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
-              trailingIcon = {
-                IconButton(
-                  onClick = { showToken = !showToken },
-                  modifier = Modifier.testTag("toggle_hf_token_visibility"),
-                ) {
-                  Icon(
-                    imageVector = if (showToken) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                    contentDescription = if (showToken) "Hide token" else "Show token",
-                  )
-                }
-              },
-              modifier = Modifier
-                .weight(1f)
-                .testTag("hf_token_input"),
-            )
-            FilledTonalButton(
-              onClick = { onSaveHfToken(tokenDraft) },
-              modifier = Modifier.testTag("save_hf_token_button"),
+          if (state.settings.hasHfToken && !editingToken) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.CenterVertically,
             ) {
-              Text("Save")
+              Icon(
+                imageVector = Icons.Default.CheckCircle,
+                contentDescription = "Token saved",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+              )
+              Text(
+                text = "Token saved securely",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+              )
+              OutlinedButton(
+                onClick = {
+                  tokenDraft = ""
+                  showToken = false
+                  editingToken = true
+                },
+                modifier = Modifier.testTag("change_hf_token_button"),
+              ) {
+                Text("Change")
+              }
+              OutlinedButton(
+                onClick = {
+                  tokenDraft = ""
+                  editingToken = false
+                  onDeleteHfToken()
+                },
+                modifier = Modifier.testTag("delete_hf_token_button"),
+              ) {
+                Text("Delete")
+              }
+            }
+          } else {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              OutlinedTextField(
+                value = tokenDraft,
+                onValueChange = { tokenDraft = it },
+                label = { Text(if (state.settings.hasHfToken) "New hf_… token" else "hf_… token") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                  keyboardType = KeyboardType.Password,
+                  autoCorrectEnabled = false,
+                ),
+                visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                  IconButton(
+                    onClick = { showToken = !showToken },
+                    modifier = Modifier.testTag("toggle_hf_token_visibility"),
+                  ) {
+                    Icon(
+                      imageVector = if (showToken) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                      contentDescription = if (showToken) "Hide token" else "Show token",
+                    )
+                  }
+                },
+                modifier = Modifier
+                  .weight(1f)
+                  .testTag("hf_token_input"),
+              )
+              FilledTonalButton(
+                onClick = {
+                  val trimmed = tokenDraft.trim()
+                  if (trimmed.isNotEmpty()) {
+                    onSaveHfToken(trimmed)
+                    tokenDraft = ""
+                    showToken = false
+                    editingToken = false
+                  }
+                },
+                modifier = Modifier.testTag("save_hf_token_button"),
+              ) {
+                Text("Save")
+              }
+            }
+            if (editingToken) {
+              OutlinedButton(
+                onClick = {
+                  tokenDraft = ""
+                  showToken = false
+                  editingToken = false
+                },
+              ) {
+                Text("Cancel")
+              }
             }
           }
         }

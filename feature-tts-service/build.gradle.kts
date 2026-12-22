@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-  namespace = "com.phonon.pocket.ttsservice"
+  namespace = "dev.kelexine.ttsservice"
   compileSdk = 37
 
   defaultConfig {

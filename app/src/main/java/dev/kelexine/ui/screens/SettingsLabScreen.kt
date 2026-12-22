@@ -1,7 +1,7 @@
 // Author: kelexine <https://github.com/kelexine>
 // Purpose: OpenAI-compatible LLM provider configuration, on-device performance benchmark lab, and CC BY-NC 4.0 / open-source license attributions.
 
-package com.example.ui.screens
+package dev.kelexine.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Save
@@ -30,6 +31,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -51,24 +53,45 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import com.example.viewmodel.PhononUiState
-import com.phonon.pocket.llm.LlmEndpointConfig
-import com.phonon.pocket.models.ModelCatalog
-import com.phonon.pocket.nativebridge.BenchmarkMetrics
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import dev.kelexine.viewmodel.PhononUiState
+import dev.kelexine.llm.LlmEndpointConfig
+import dev.kelexine.llm.LlmEndpointValidator
+import dev.kelexine.llm.LlmProviderType
+import dev.kelexine.models.ModelCatalog
+import dev.kelexine.nativebridge.BenchmarkMetrics
 import java.util.Locale
 
 @Composable
 fun SettingsLabScreen(
   state: PhononUiState,
   onSaveLlmConfig: (LlmEndpointConfig) -> Unit,
+  onSaveApiKey: (LlmProviderType, String) -> Unit,
+  onDeleteApiKey: (LlmProviderType) -> Unit,
   onRunBenchmark: (String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val currentCfg = state.settings.llmConfig
-  var baseUrl by remember(currentCfg.baseUrl) { mutableStateOf(currentCfg.baseUrl) }
-  var model by remember(currentCfg.model) { mutableStateOf(currentCfg.model) }
-  var apiKey by remember(currentCfg.apiKey) { mutableStateOf(currentCfg.apiKey) }
+  var selectedProvider by remember(currentCfg.providerType) { mutableStateOf(currentCfg.providerType) }
+  var baseUrl by remember(currentCfg.providerType, currentCfg.baseUrl) {
+    mutableStateOf(
+      if (currentCfg.providerType == LlmProviderType.LOCAL) currentCfg.baseUrl
+      else currentCfg.providerType.defaultEndpoint,
+    )
+  }
+  var model by remember(currentCfg.providerType, currentCfg.model) { mutableStateOf(currentCfg.model) }
+  var apiKeyDraft by remember(selectedProvider) { mutableStateOf("") }
+  var editingApiKey by remember(selectedProvider) { mutableStateOf(false) }
   var showApiKey by remember { mutableStateOf(false) }
+  val hasKeyForSelected = selectedProvider in state.settings.savedApiKeyProviders
+  val urlValidationError = remember(selectedProvider, baseUrl) {
+    if (selectedProvider == LlmProviderType.LOCAL) {
+      LlmEndpointValidator.validate(selectedProvider, baseUrl).exceptionOrNull()?.message
+    } else {
+      null
+    }
+  }
   var systemPrompt by remember(currentCfg.systemPrompt) { mutableStateOf(currentCfg.systemPrompt) }
   var maxHistory by remember(currentCfg.maxHistoryMessages) {
     mutableStateOf(currentCfg.maxHistoryMessages.toString())
@@ -94,13 +117,13 @@ fun SettingsLabScreen(
         style = MaterialTheme.typography.headlineMedium,
       )
       Text(
-        text = "OpenAI-compatible LLM provider, real-device speech benchmarks, and license compliance.",
+        text = "Internal LLM providers (OpenAI, Anthropic, Gemini, NVIDIA NIM, loopback-only Local), benchmarks, and licenses.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
     }
 
-    // 1. OpenAI-Compatible LLM Provider
+    // 1. Internal LLM Provider Configuration
     item {
       Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -121,41 +144,74 @@ fun SettingsLabScreen(
               tint = MaterialTheme.colorScheme.primary,
             )
             Text(
-              text = "OpenAI-Compatible LLM Endpoint",
+              text = "LLM Provider",
               style = MaterialTheme.typography.titleMedium,
             )
           }
 
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(
-              onClick = {
-                baseUrl = "http://127.0.0.1:8080/v1/chat/completions"
-                model = "local-model"
-              },
-              modifier = Modifier.testTag("preset_llama_server_button"),
-            ) {
-              Text("llama-server")
-            }
-            OutlinedButton(
-              onClick = {
-                baseUrl = "http://127.0.0.1:11434/v1/chat/completions"
-                model = "qwen2.5:1.5b"
-              },
-              modifier = Modifier.testTag("preset_ollama_button"),
-            ) {
-              Text("Ollama Local")
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            LlmProviderType.entries.forEach { provider ->
+              FilterChip(
+                selected = selectedProvider == provider,
+                onClick = {
+                  selectedProvider = provider
+                  baseUrl = provider.defaultEndpoint
+                  model = if (provider == currentCfg.providerType) currentCfg.model else provider.defaultModel
+                  apiKeyDraft = ""
+                  editingApiKey = false
+                  showApiKey = false
+                },
+                label = { Text(provider.displayName) },
+                modifier = Modifier.testTag("provider_chip_${provider.id}"),
+              )
             }
           }
 
-          OutlinedTextField(
-            value = baseUrl,
-            onValueChange = { baseUrl = it },
-            label = { Text("Endpoint URL (e.g. http://127.0.0.1:8080/v1/chat/completions)") },
-            singleLine = true,
-            modifier = Modifier
-              .fillMaxWidth()
-              .testTag("llm_base_url_input"),
-          )
+          if (selectedProvider == LlmProviderType.LOCAL) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              OutlinedButton(
+                onClick = {
+                  baseUrl = "http://127.0.0.1:8080/v1/chat/completions"
+                  model = "local-model"
+                },
+                modifier = Modifier.testTag("preset_llama_server_button"),
+              ) {
+                Text("llama-server")
+              }
+              OutlinedButton(
+                onClick = {
+                  baseUrl = "http://127.0.0.1:11434/v1/chat/completions"
+                  model = "qwen2.5:1.5b"
+                },
+                modifier = Modifier.testTag("preset_ollama_button"),
+              ) {
+                Text("Ollama Local")
+              }
+            }
+
+            OutlinedTextField(
+              value = baseUrl,
+              onValueChange = { baseUrl = it },
+              label = { Text("Loopback URL (127.0.0.1 / localhost / ::1 only)") },
+              isError = urlValidationError != null,
+              supportingText = urlValidationError?.let { err -> { Text(err) } },
+              singleLine = true,
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("llm_base_url_input"),
+            )
+          } else {
+            Text(
+              text = "Locked host: ${selectedProvider.defaultEndpoint}",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
 
           OutlinedTextField(
             value = model,
@@ -167,27 +223,110 @@ fun SettingsLabScreen(
               .testTag("llm_model_input"),
           )
 
-          OutlinedTextField(
-            value = apiKey,
-            onValueChange = { apiKey = it },
-            label = { Text("API Key (optional for local servers)") },
-            singleLine = true,
-            visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
-            trailingIcon = {
-              IconButton(
-                onClick = { showApiKey = !showApiKey },
-                modifier = Modifier.testTag("toggle_llm_key_visibility"),
+          if (hasKeyForSelected && !editingApiKey) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Icon(
+                imageVector = Icons.Default.CheckCircle,
+                contentDescription = "API key saved",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+              )
+              Text(
+                text = "${selectedProvider.displayName} key saved securely",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+              )
+              OutlinedButton(
+                onClick = {
+                  apiKeyDraft = ""
+                  showApiKey = false
+                  editingApiKey = true
+                },
+                modifier = Modifier.testTag("change_llm_key_button"),
               ) {
-                Icon(
-                  imageVector = if (showApiKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                  contentDescription = if (showApiKey) "Hide API key" else "Show API key",
-                )
+                Text("Change")
               }
-            },
-            modifier = Modifier
-              .fillMaxWidth()
-              .testTag("llm_api_key_input"),
-          )
+              OutlinedButton(
+                onClick = {
+                  apiKeyDraft = ""
+                  editingApiKey = false
+                  onDeleteApiKey(selectedProvider)
+                },
+                modifier = Modifier.testTag("delete_llm_key_button"),
+              ) {
+                Text("Delete")
+              }
+            }
+          } else {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              OutlinedTextField(
+                value = apiKeyDraft,
+                onValueChange = { apiKeyDraft = it },
+                label = {
+                  Text(
+                    when {
+                      hasKeyForSelected -> "New ${selectedProvider.displayName} API key"
+                      selectedProvider.requiresApiKey -> "${selectedProvider.displayName} API key"
+                      else -> "API key (optional for loopback)"
+                    },
+                  )
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                  keyboardType = KeyboardType.Password,
+                  autoCorrectEnabled = false,
+                ),
+                visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                  IconButton(
+                    onClick = { showApiKey = !showApiKey },
+                    modifier = Modifier.testTag("toggle_llm_key_visibility"),
+                  ) {
+                    Icon(
+                      imageVector = if (showApiKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                      contentDescription = if (showApiKey) "Hide API key" else "Show API key",
+                    )
+                  }
+                },
+                modifier = Modifier
+                  .weight(1f)
+                  .testTag("llm_api_key_input"),
+              )
+              FilledTonalButton(
+                onClick = {
+                  val trimmed = apiKeyDraft.trim()
+                  if (trimmed.isNotEmpty()) {
+                    onSaveApiKey(selectedProvider, trimmed)
+                    apiKeyDraft = ""
+                    showApiKey = false
+                    editingApiKey = false
+                  }
+                },
+                modifier = Modifier.testTag("save_llm_key_button"),
+              ) {
+                Text("Save Key")
+              }
+            }
+            if (editingApiKey) {
+              OutlinedButton(
+                onClick = {
+                  apiKeyDraft = ""
+                  showApiKey = false
+                  editingApiKey = false
+                },
+              ) {
+                Text("Cancel")
+              }
+            }
+          }
 
           OutlinedTextField(
             value = systemPrompt,
@@ -230,17 +369,26 @@ fun SettingsLabScreen(
             onClick = {
               val parsedHistory = maxHistory.toIntOrNull() ?: currentCfg.maxHistoryMessages
               val parsedTimeoutMs = (timeoutSec.toLongOrNull() ?: 30L) * 1000L
+              val keyToSave = apiKeyDraft.trim()
+              if (keyToSave.isNotEmpty()) {
+                onSaveApiKey(selectedProvider, keyToSave)
+                apiKeyDraft = ""
+                showApiKey = false
+                editingApiKey = false
+              }
               onSaveLlmConfig(
                 LlmEndpointConfig(
-                  baseUrl = baseUrl,
+                  providerType = selectedProvider,
+                  baseUrl = if (selectedProvider == LlmProviderType.LOCAL) baseUrl else selectedProvider.defaultEndpoint,
                   model = model,
-                  apiKey = apiKey,
+                  apiKey = "",
                   systemPrompt = systemPrompt,
                   maxHistoryMessages = parsedHistory,
                   idleTimeoutMs = parsedTimeoutMs,
                 ),
               )
             },
+            enabled = urlValidationError == null,
             modifier = Modifier
               .fillMaxWidth()
               .testTag("save_llm_config_button"),

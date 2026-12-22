@@ -1,7 +1,7 @@
 // Author: kelexine <https://github.com/kelexine>
 // Purpose: Unit and Robolectric tests for :core-native (PhononEngineManager, chunking, benchmark parsing, trimMemory).
 
-package com.phonon.pocket.nativebridge
+package dev.kelexine.nativebridge
 
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
