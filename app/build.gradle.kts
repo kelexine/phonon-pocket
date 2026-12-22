@@ -11,6 +11,22 @@ plugins {
   alias(libs.plugins.lsplugin.apksign)
 }
 
+fun gitOutput(vararg args: String): String =
+  providers.exec {
+    commandLine("git", *args)
+    isIgnoreExitValue = true
+  }.standardOutput.asText.get().trim()
+
+val gitVersionCode: Int =
+  gitOutput("rev-list", "--count", "HEAD").toIntOrNull()?.coerceAtLeast(1) ?: 1
+
+val gitVersionName: String = run {
+  val shortHash = gitOutput("rev-parse", "--short", "HEAD").ifEmpty { "unknown" }
+  val latestTag = gitOutput("describe", "--tags", "--abbrev=0", "--match", "v*")
+    .ifEmpty { "v3.0.0" }
+  "$latestTag+$shortHash"
+}
+
 android {
   namespace = "dev.kelexine"
   compileSdk { version = release(37) { minorApiLevel = 0 } }
@@ -19,8 +35,8 @@ android {
     applicationId = "dev.kelexine.aistts"
     minSdk = 30
     targetSdk = 37
-    versionCode = 3
-    versionName = "3.0"
+    versionCode = gitVersionCode
+    versionName = gitVersionName
 
     ndk {
       abiFilters += "arm64-v8a"
