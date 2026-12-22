@@ -205,6 +205,33 @@ class LlmProviderTest {
   }
 
   @Test
+  fun `OpenAiCompatibleProvider reuses a shared OkHttpClient across turns and timeout configs`() = runTest {
+    var factoryCalls = 0
+    val interceptor = Interceptor { chain ->
+      Response.Builder()
+        .request(chain.request())
+        .protocol(Protocol.HTTP_1_1)
+        .code(200)
+        .message("OK")
+        .body("data: [DONE]\n\n".toResponseBody("text/event-stream".toMediaType()))
+        .build()
+    }
+    val provider = OpenAiCompatibleProvider {
+      factoryCalls++
+      OkHttpClient.Builder().addInterceptor(interceptor).build()
+    }
+    val baseCfg = LlmEndpointConfig(
+      providerType = LlmProviderType.LOCAL,
+      baseUrl = "http://127.0.0.1:8080/v1/chat/completions",
+      model = "qwen2.5",
+    )
+    provider.streamChat(baseCfg, listOf(ChatMessage("user", "one"))).toList()
+    provider.streamChat(baseCfg, listOf(ChatMessage("user", "two"))).toList()
+    provider.streamChat(baseCfg.copy(idleTimeoutMs = 5_000L), listOf(ChatMessage("user", "three"))).toList()
+    assertEquals(1, factoryCalls)
+  }
+
+  @Test
   fun `OpenAiCompatibleProvider rejects invalid URL scheme and wildcard bind`() = runTest {
     val provider = OpenAiCompatibleProvider()
     for (badUrl in listOf("ftp://localhost:8080", "http://0.0.0.0:8080/v1/chat/completions")) {

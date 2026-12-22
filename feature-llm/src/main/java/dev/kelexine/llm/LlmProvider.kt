@@ -17,6 +17,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.URI
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /** Supported internal LLM providers with locked canonical hosts. */
@@ -293,17 +294,21 @@ object ConversationHistoryManager {
   }
 }
 
+private const val LLM_WRITE_TIMEOUT_SECONDS = 15L
+
+private fun OkHttpClient.Builder.applyLlmTimeouts(cfg: LlmEndpointConfig): OkHttpClient.Builder =
+  connectTimeout(cfg.connectTimeoutMs, TimeUnit.MILLISECONDS)
+    .readTimeout(cfg.idleTimeoutMs, TimeUnit.MILLISECONDS)
+    .writeTimeout(LLM_WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+    .followRedirects(false)
+    .followSslRedirects(false)
+
+private fun defaultLlmHttpClient(cfg: LlmEndpointConfig): OkHttpClient =
+  OkHttpClient.Builder().applyLlmTimeouts(cfg).build()
+
 /** Unified streaming LLM client locked to internal provider allowlists with redirects disabled. */
 class OpenAiCompatibleProvider(
-  private val clientFactory: (LlmEndpointConfig) -> OkHttpClient = { cfg ->
-    OkHttpClient.Builder()
-      .connectTimeout(cfg.connectTimeoutMs, TimeUnit.MILLISECONDS)
-      .readTimeout(cfg.idleTimeoutMs, TimeUnit.MILLISECONDS)
-      .writeTimeout(15, TimeUnit.SECONDS)
-      .followRedirects(false)
-      .followSslRedirects(false)
-      .build()
-  },
+  private val clientFactory: (LlmEndpointConfig) -> OkHttpClient = ::defaultLlmHttpClient,
 ) : LlmProvider {
   override val providerId: String = "internal-router"
 
@@ -311,6 +316,21 @@ class OpenAiCompatibleProvider(
     private const val ANTHROPIC_VERSION = "2023-06-01"
     private const val ANTHROPIC_DEFAULT_MAX_TOKENS = 1024
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+  }
+
+  private data class ClientTimeouts(
+    val connectTimeoutMs: Long,
+    val idleTimeoutMs: Long,
+  )
+
+  private val baseClient: OkHttpClient by lazy { clientFactory(LlmEndpointConfig()) }
+  private val clients = ConcurrentHashMap<ClientTimeouts, OkHttpClient>()
+
+  private fun clientFor(config: LlmEndpointConfig): OkHttpClient {
+    val key = ClientTimeouts(config.connectTimeoutMs, config.idleTimeoutMs)
+    return clients.computeIfAbsent(key) {
+      baseClient.newBuilder().applyLlmTimeouts(config).build()
+    }
   }
 
   override fun streamChat(
@@ -326,7 +346,7 @@ class OpenAiCompatibleProvider(
     }
 
     val request = buildRequest(config, targetUrl, messages)
-    val call = clientFactory(config).newCall(request)
+    val call = clientFor(config).newCall(request)
     val fullReply = StringBuilder()
     val thinkFilter = ThinkTagFilter()
     val parseLine: (String) -> OpenAiSseParser.ParsedLine =
