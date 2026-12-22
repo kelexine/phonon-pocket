@@ -18,8 +18,8 @@ codegen-units = 16
 inherits = "release"
 strip = "symbols"
 opt-level = 3
-lto = false
-codegen-units = 16
+lto = "thin"
+codegen-units = 1
 # Keep panic = "unwind" so std::panic::catch_unwind guards every FFI boundary
 # without aborting the Android host process on unexpected Rust panics.
 panic = "unwind"
