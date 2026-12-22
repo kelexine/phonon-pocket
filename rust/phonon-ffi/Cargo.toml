@@ -14,13 +14,13 @@ name = "phonon_pocket_jni"
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["stt"]
+default = ["stt", "oboe-audio"]
 stt = ["phonon-core/stt"]
 oboe-audio = ["phonon-core/oboe-audio"]
 
 [dependencies]
 jni = "0.21"
-phonon-core = { path = "../phonon-core", default-features = false, features = ["stt"] }
+phonon-core = { path = "../phonon-core", default-features = false, features = ["stt", "hf", "audio"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tracing = "0.1"
