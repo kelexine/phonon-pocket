@@ -51,7 +51,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
       - uses: android-actions/setup-android@v3
         with:
@@ -86,4 +86,4 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Run feature-llm unit tests
-        run: ./gradlew :feature-llm:testDebugUnitTest --no-daemon
+        run: ./gradlew testDebugUnitTest :app:compileDebugKotlin --no-daemon --continue
