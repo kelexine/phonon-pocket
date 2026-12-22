@@ -91,15 +91,19 @@ class PhononAudioPlayer {
   /** Write 16-bit little-endian mono PCM bytes (directly from native TTS stream callback). */
   fun writePcm16Le(bytes: ByteArray, session: TtsSession? = null) {
     if (bytes.isEmpty()) return
-    synchronized(lock) {
-      if (!matches(session)) return
-      if (useOboe) {
-        val floats = pcm16LeToFloatArray(bytes)
-        runCatching { PhononNativeBridge.nativeOboePushSamples(sessionId, floats) }
-      } else {
-        audioTrack?.write(bytes, 0, bytes.size, AudioTrack.WRITE_BLOCKING)
+    val oboeSessionId = synchronized(lock) {
+      when {
+        !matches(session) -> null
+        useOboe -> sessionId
+        else -> {
+          audioTrack?.write(bytes, 0, bytes.size, AudioTrack.WRITE_BLOCKING)
+          null
+        }
       }
     }
+    if (oboeSessionId == null) return
+    val floats = pcm16LeToFloatArray(bytes)
+    runCatching { PhononNativeBridge.nativeOboePushSamples(oboeSessionId, floats) }
   }
 
   /** Instantly discard buffered playback audio for low-latency barge-in interruption. */

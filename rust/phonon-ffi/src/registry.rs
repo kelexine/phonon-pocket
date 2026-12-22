@@ -16,7 +16,7 @@ use phonon_core::stt::{SttConfig, SttEngine, SttQuantMode};
 
 struct OwnedOutputSink {
     owner_session: u64,
-    sink: Box<dyn AudioOutputSink>,
+    sink: Arc<dyn AudioOutputSink>,
 }
 
 pub struct EngineRegistry {
@@ -209,63 +209,83 @@ impl EngineRegistry {
     }
 
     pub fn set_output_sink(&self, owner_session: u64, sink: Box<dyn AudioOutputSink>) {
-        if let Ok(mut guard) = self.output_sink.lock() {
-            if let Some(prev) = guard.take() {
-                prev.sink.stop();
-            }
-            *guard = Some(OwnedOutputSink {
+        let previous = if let Ok(mut guard) = self.output_sink.lock() {
+            guard.replace(OwnedOutputSink {
                 owner_session,
-                sink,
-            });
+                sink: Arc::from(sink),
+            })
+        } else {
+            None
+        };
+        if let Some(prev) = previous {
+            prev.sink.stop();
         }
     }
 
     pub fn clear_output_sink(&self, session_id: u64) {
-        if let Ok(mut guard) = self.output_sink.lock() {
+        let removed = if let Ok(mut guard) = self.output_sink.lock() {
             let matches = guard
                 .as_ref()
                 .is_some_and(|entry| session_id == 0 || entry.owner_session == session_id);
-            if matches && let Some(prev) = guard.take() {
-                prev.sink.stop();
-            }
+            if matches { guard.take() } else { None }
+        } else {
+            None
+        };
+        if let Some(prev) = removed {
+            prev.sink.stop();
         }
     }
 
     pub fn push_output(&self, session_id: u64, samples: &[f32]) -> Result<(), String> {
-        let guard = self
-            .output_sink
-            .lock()
-            .map_err(|_| "output sink mutex poisoned".to_string())?;
-        match guard.as_ref() {
-            Some(entry) if session_id == 0 || entry.owner_session == session_id => {
-                entry.sink.push_samples(samples).map_err(|e| e.to_string())
+        let sink = {
+            let guard = self
+                .output_sink
+                .lock()
+                .map_err(|_| "output sink mutex poisoned".to_string())?;
+            match guard.as_ref() {
+                Some(entry) if session_id == 0 || entry.owner_session == session_id => {
+                    Arc::clone(&entry.sink)
+                }
+                Some(_) => {
+                    return Err(format!(
+                        "audio output sink belongs to another session (requested {session_id})"
+                    ));
+                }
+                None => return Err("no active audio output sink".to_string()),
             }
-            Some(_) => Err(format!(
-                "audio output sink belongs to another session (requested {session_id})"
-            )),
-            None => Err("no active audio output sink".to_string()),
-        }
+        };
+        sink.push_samples(samples).map_err(|e| e.to_string())
     }
 
     pub fn flush_output(&self, session_id: u64) -> Result<(), String> {
-        let guard = self
-            .output_sink
-            .lock()
-            .map_err(|_| "output sink mutex poisoned".to_string())?;
-        if let Some(entry) = guard.as_ref()
-            && (session_id == 0 || entry.owner_session == session_id)
-        {
-            entry.sink.flush().map_err(|e| e.to_string())?;
-        }
-        Ok(())
+        let sink = {
+            let guard = self
+                .output_sink
+                .lock()
+                .map_err(|_| "output sink mutex poisoned".to_string())?;
+            match guard.as_ref() {
+                Some(entry) if session_id == 0 || entry.owner_session == session_id => {
+                    Arc::clone(&entry.sink)
+                }
+                _ => return Ok(()),
+            }
+        };
+        sink.flush().map_err(|e| e.to_string())
     }
 
     pub fn drain_output(&self, session_id: u64) {
-        if let Ok(guard) = self.output_sink.lock()
-            && let Some(entry) = guard.as_ref()
-            && (session_id == 0 || entry.owner_session == session_id)
-        {
-            entry.sink.drain();
+        let sink = if let Ok(guard) = self.output_sink.lock() {
+            match guard.as_ref() {
+                Some(entry) if session_id == 0 || entry.owner_session == session_id => {
+                    Some(Arc::clone(&entry.sink))
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some(sink) = sink {
+            sink.drain();
         }
     }
 

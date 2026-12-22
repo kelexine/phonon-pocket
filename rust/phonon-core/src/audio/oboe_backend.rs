@@ -2,12 +2,11 @@
 // Date: 2026-12-21
 // Purpose: Android low-latency Oboe audio output & input backends implementing AudioOutputSink and AudioInputSource.
 
-use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use oboe::{
     AudioInputCallback, AudioInputStreamSafe, AudioOutputCallback, AudioOutputStreamSafe,
@@ -15,12 +14,22 @@ use oboe::{
     DataCallbackResult, Input, InputPreset, Mono, Output, PerformanceMode, SharingMode, Usage,
 };
 
+use crate::audio::ring_buffer::SampleRingBuffer;
 use crate::audio::{AudioInputSource, AudioOutputSink};
 use crate::error::{Error, Result};
 use crate::resample::LinearResampler;
 
+const MIN_SAMPLE_RATE: u32 = 8_000;
+const MIN_OUTPUT_BUFFER_SAMPLES: usize = 4_096;
+const OUTPUT_BUFFER_RATE_MULTIPLIER: usize = 2;
+const PUSH_RETRY_INTERVAL: Duration = Duration::from_millis(1);
+const PUSH_STALL_TIMEOUT: Duration = Duration::from_secs(5);
+const DRAIN_MAX_POLLS: usize = 4_000;
+const DRAIN_POLL_INTERVAL: Duration = Duration::from_millis(12);
+const DRAIN_TAIL_DELAY: Duration = Duration::from_millis(45);
+
 struct OboeOutCallback {
-    queue: Arc<Mutex<VecDeque<f32>>>,
+    ring: Arc<SampleRingBuffer>,
     stopped: Arc<AtomicBool>,
 }
 
@@ -32,40 +41,40 @@ impl AudioOutputCallback for OboeOutCallback {
         _stream: &mut dyn AudioOutputStreamSafe,
         frames: &mut [f32],
     ) -> DataCallbackResult {
-        if self.stopped.load(Ordering::Relaxed) {
+        if self.stopped.load(Ordering::Acquire) {
             frames.fill(0.0);
             return DataCallbackResult::Stop;
         }
-        if let Ok(mut q) = self.queue.try_lock() {
-            for sample in frames.iter_mut() {
-                *sample = q.pop_front().unwrap_or(0.0);
-            }
-        } else {
-            frames.fill(0.0);
-        }
+        self.ring.pop_into_zero_fill(frames);
         DataCallbackResult::Continue
     }
 }
 
 pub struct OboeAudioOutput {
     input_rate: u32,
-    queue: Arc<Mutex<VecDeque<f32>>>,
+    ring: Arc<SampleRingBuffer>,
     stopped: Arc<AtomicBool>,
     resampler: Mutex<LinearResampler>,
+    resampler_reset: AtomicBool,
     stream: Mutex<AudioStreamAsync<Output, OboeOutCallback>>,
 }
 
+// SAFETY: `AudioStreamAsync` is only accessed through the `stream` mutex, so at most one
+// thread at a time calls Oboe stream control methods (which Oboe guards internally). The
+// audio callback never touches the stream handle and only uses the lock-free sample ring
+// plus atomics, so sharing the wrapper across threads cannot cause data races.
 unsafe impl Send for OboeAudioOutput {}
 unsafe impl Sync for OboeAudioOutput {}
 
 impl OboeAudioOutput {
     pub fn open(input_rate: u32) -> Result<Self> {
-        let queue = Arc::new(Mutex::new(VecDeque::<f32>::with_capacity(
-            input_rate as usize,
-        )));
+        let buffer_capacity = (input_rate as usize)
+            .saturating_mul(OUTPUT_BUFFER_RATE_MULTIPLIER)
+            .max(MIN_OUTPUT_BUFFER_SAMPLES);
+        let ring = Arc::new(SampleRingBuffer::with_capacity(buffer_capacity));
         let stopped = Arc::new(AtomicBool::new(false));
         let cb = OboeOutCallback {
-            queue: Arc::clone(&queue),
+            ring: Arc::clone(&ring),
             stopped: Arc::clone(&stopped),
         };
 
@@ -81,16 +90,17 @@ impl OboeAudioOutput {
             .open_stream()
             .map_err(|e| Error::Playback(format!("failed to open Oboe output stream: {e:?}")))?;
 
-        let actual_rate = stream.get_sample_rate().max(8_000) as u32;
+        let actual_rate = stream.get_sample_rate().max(MIN_SAMPLE_RATE as i32) as u32;
         stream
             .start()
             .map_err(|e| Error::Playback(format!("failed to start Oboe output stream: {e:?}")))?;
 
         Ok(Self {
             input_rate,
-            queue,
+            ring,
             stopped,
             resampler: Mutex::new(LinearResampler::new(input_rate, actual_rate)),
+            resampler_reset: AtomicBool::new(false),
             stream: Mutex::new(stream),
         })
     }
@@ -102,48 +112,83 @@ impl AudioOutputSink for OboeAudioOutput {
     }
 
     fn push_samples(&self, samples: &[f32]) -> Result<()> {
-        if samples.is_empty() || self.stopped.load(Ordering::Relaxed) {
+        if samples.is_empty() {
             return Ok(());
         }
-        let mut resampled = Vec::with_capacity(samples.len() * 2);
-        if let Ok(mut rs) = self.resampler.lock() {
-            rs.process(samples, &mut resampled);
+        if self.stopped.load(Ordering::Acquire) {
+            return Err(Error::Playback("audio output sink is stopped".into()));
         }
-        if let Ok(mut q) = self.queue.lock() {
-            q.extend(resampled);
+
+        let mut resampler = self
+            .resampler
+            .lock()
+            .map_err(|_| Error::Playback("audio resampler mutex poisoned".into()))?;
+        if self.resampler_reset.swap(false, Ordering::AcqRel) {
+            resampler.reset();
+        }
+        let mut resampled = Vec::with_capacity(samples.len() * 2);
+        resampler.process(samples, &mut resampled);
+        if resampled.is_empty() {
+            return Ok(());
+        }
+
+        let epoch = self.ring.flush_epoch();
+        let mut offset = 0usize;
+        let mut stall_deadline = Instant::now() + PUSH_STALL_TIMEOUT;
+        while offset < resampled.len() {
+            if self.stopped.load(Ordering::Acquire) {
+                return Err(Error::Playback("audio output sink is stopped".into()));
+            }
+            let (pushed, aborted) = self.ring.push_slice_until(&resampled[offset..], epoch);
+            offset += pushed;
+            if aborted {
+                return Ok(());
+            }
+            if offset >= resampled.len() {
+                break;
+            }
+            if pushed > 0 {
+                stall_deadline = Instant::now() + PUSH_STALL_TIMEOUT;
+            }
+            if Instant::now() >= stall_deadline {
+                return Err(Error::Playback(
+                    "audio output buffer is full; stream is not consuming samples".into(),
+                ));
+            }
+            thread::sleep(PUSH_RETRY_INTERVAL);
         }
         Ok(())
     }
 
     fn flush(&self) -> Result<()> {
-        if let Ok(mut q) = self.queue.lock() {
-            q.clear();
-        }
-        if let Ok(mut rs) = self.resampler.lock() {
-            rs.reset();
-        }
+        self.ring.flush();
+        self.resampler_reset.store(true, Ordering::Release);
         Ok(())
     }
 
     fn drain(&self) {
-        for _ in 0..4_000 {
-            if self.stopped.load(Ordering::Relaxed) {
+        for _ in 0..DRAIN_MAX_POLLS {
+            if self.stopped.load(Ordering::Acquire) {
                 return;
             }
-            let empty = self.queue.lock().map(|q| q.is_empty()).unwrap_or(true);
-            if empty {
+            if self.ring.is_empty() {
                 break;
             }
-            thread::sleep(Duration::from_millis(12));
+            thread::sleep(DRAIN_POLL_INTERVAL);
         }
-        thread::sleep(Duration::from_millis(45));
+        thread::sleep(DRAIN_TAIL_DELAY);
     }
 
     fn stop(&self) {
-        self.stopped.store(true, Ordering::Relaxed);
+        self.stopped.store(true, Ordering::Release);
         let _ = self.flush();
-        if let Ok(mut stream) = self.stream.lock() {
-            let _ = stream.stop();
+        match self.stream.lock() {
+            Ok(mut stream) => {
+                if let Err(err) = stream.stop() {
+                    tracing::warn!(error = ?err, "failed to stop Oboe output stream");
+                }
+            }
+            Err(_) => tracing::warn!("Oboe output stream mutex poisoned while stopping"),
         }
     }
 }
@@ -181,6 +226,9 @@ pub struct OboeAudioInput {
     stream: Mutex<AudioStreamAsync<Input, OboeInCallback>>,
 }
 
+// SAFETY: the Oboe input stream is only accessed through the `stream` mutex (Oboe guards
+// stream control calls internally), and the capture callback never touches the stream handle.
+// Shared state is limited to atomics and an `mpsc` channel, so moving the wrapper is safe.
 unsafe impl Send for OboeAudioInput {}
 
 impl OboeAudioInput {
@@ -205,7 +253,7 @@ impl OboeAudioInput {
             .open_stream()
             .map_err(|e| Error::Playback(format!("failed to open Oboe input stream: {e:?}")))?;
 
-        let actual_rate = stream.get_sample_rate().max(8_000) as u32;
+        let actual_rate = stream.get_sample_rate().max(MIN_SAMPLE_RATE as i32) as u32;
         if actual_rate != target_rate {
             drop(stream);
             let (tx2, rx2) = mpsc::channel::<Vec<f32>>();
@@ -281,9 +329,14 @@ impl AudioInputSource for OboeAudioInput {
     }
 
     fn stop(&self) {
-        self.stopped.store(true, Ordering::Relaxed);
-        if let Ok(mut stream) = self.stream.lock() {
-            let _ = stream.stop();
+        self.stopped.store(true, Ordering::Release);
+        match self.stream.lock() {
+            Ok(mut stream) => {
+                if let Err(err) = stream.stop() {
+                    tracing::warn!(error = ?err, "failed to stop Oboe input stream");
+                }
+            }
+            Err(_) => tracing::warn!("Oboe input stream mutex poisoned while stopping"),
         }
     }
 }

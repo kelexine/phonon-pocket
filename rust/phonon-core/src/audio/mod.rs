@@ -4,6 +4,7 @@
 
 #[cfg(all(target_os = "android", feature = "oboe-audio"))]
 pub mod oboe_backend;
+pub mod ring_buffer;
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
