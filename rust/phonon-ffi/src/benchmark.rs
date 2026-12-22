@@ -122,7 +122,8 @@ pub fn run_device_benchmark(
                             match chunk_res {
                                 Ok(chunk) => {
                                     if first_audio_ms.is_none() && !chunk.is_empty() {
-                                        first_audio_ms = Some(synth_start.elapsed().as_millis() as u64);
+                                        first_audio_ms =
+                                            Some(synth_start.elapsed().as_millis() as u64);
                                     }
                                     all_samples.extend_from_slice(&chunk);
                                 }
@@ -162,7 +163,9 @@ pub fn run_device_benchmark(
                     LinearResampler::resample_once(&pcm, sr, stt.sample_rate())
                 } else {
                     (0..32_000)
-                        .map(|i| (i as f32 * 2.0 * std::f32::consts::PI * 220.0 / 16_000.0).sin() * 0.1)
+                        .map(|i| {
+                            (i as f32 * 2.0 * std::f32::consts::PI * 220.0 / 16_000.0).sin() * 0.1
+                        })
                         .collect()
                 };
                 let audio_secs = pcm_16k.len() as f64 / f64::from(stt.sample_rate());

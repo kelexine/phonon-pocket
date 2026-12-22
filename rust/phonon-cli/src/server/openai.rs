@@ -9,9 +9,9 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 
+use crate::server::AppState;
 use phonon_core::config::BUILTIN_VOICES;
 use phonon_core::engine::{SynthesisRequest, encode_wav_bytes, pcm_f32_to_i16_le};
-use crate::server::AppState;
 
 /// OpenAI `/v1/audio/speech` request payload.
 #[derive(Debug, Deserialize)]

@@ -60,7 +60,9 @@ unsafe impl Sync for OboeAudioOutput {}
 
 impl OboeAudioOutput {
     pub fn open(input_rate: u32) -> Result<Self> {
-        let queue = Arc::new(Mutex::new(VecDeque::<f32>::with_capacity(input_rate as usize)));
+        let queue = Arc::new(Mutex::new(VecDeque::<f32>::with_capacity(
+            input_rate as usize,
+        )));
         let stopped = Arc::new(AtomicBool::new(false));
         let cb = OboeOutCallback {
             queue: Arc::clone(&queue),
@@ -222,10 +224,12 @@ impl OboeAudioInput {
                 .set_sample_rate(actual_rate as i32)
                 .set_callback(cb2)
                 .open_stream()
-                .map_err(|e| Error::Playback(format!("failed to reopen Oboe input stream: {e:?}")))?;
-            stream2
-                .start()
-                .map_err(|e| Error::Playback(format!("failed to start Oboe input stream: {e:?}")))?;
+                .map_err(|e| {
+                    Error::Playback(format!("failed to reopen Oboe input stream: {e:?}"))
+                })?;
+            stream2.start().map_err(|e| {
+                Error::Playback(format!("failed to start Oboe input stream: {e:?}"))
+            })?;
             return Ok(Self {
                 target_rate,
                 rx: rx2,

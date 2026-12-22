@@ -13,9 +13,9 @@ use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
 use tokio::task::JoinHandle;
 
+use crate::server::AppState;
 use phonon_core::capture::decode_audio_to_mono;
 use phonon_core::capture::split::find_segment_split;
-use crate::server::AppState;
 use phonon_core::stt::SttEngine;
 
 const MAX_SEGMENT_SECS: usize = 20;
@@ -301,7 +301,9 @@ async fn poll_active_job(
         Ok(res) => Some((kind, res)),
         Err(err) => Some((
             kind,
-            Err(phonon_core::error::Error::Server(format!("stt task failed: {err}"))),
+            Err(phonon_core::error::Error::Server(format!(
+                "stt task failed: {err}"
+            ))),
         )),
     }
 }

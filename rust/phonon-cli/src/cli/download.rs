@@ -4,12 +4,12 @@
 
 use std::path::PathBuf;
 
-use anyhow::Result;
-use clap::{Args, ValueEnum};
-use phonon_core::config::DEFAULT_WEIGHTS_DIR;
 use crate::download::{
     DEFAULT_STT_REPO, DEFAULT_TTS_REPO, UPSTREAM_STT_REPO, download_stt, download_tts,
 };
+use anyhow::Result;
+use clap::{Args, ValueEnum};
+use phonon_core::config::DEFAULT_WEIGHTS_DIR;
 use phonon_core::stt::DEFAULT_STT_WEIGHTS_DIR;
 
 /// Which model(s) to download.

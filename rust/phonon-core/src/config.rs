@@ -38,7 +38,9 @@ impl FromStr for QuantMode {
         match s.trim().to_ascii_lowercase().as_str() {
             "q8" | "q8_0" | "q80" => Ok(Self::Q8),
             "f32" | "fp32" => Ok(Self::F32),
-            other => Err(format!("unsupported quant mode '{other}'; expected 'q8' or 'f32'")),
+            other => Err(format!(
+                "unsupported quant mode '{other}'; expected 'q8' or 'f32'"
+            )),
         }
     }
 }
@@ -116,8 +118,14 @@ mod tests {
 
     #[test]
     fn resolves_builtin_voice_case_insensitively() {
-        assert_eq!(resolve_voice_name("harper"), "4SZHfMpw-p46Ywgs.ba7a5a45@300");
-        assert_eq!(resolve_voice_name("  tilly "), "4rdlkbxRv4m3UQTW.ba7a5a45@300");
+        assert_eq!(
+            resolve_voice_name("harper"),
+            "4SZHfMpw-p46Ywgs.ba7a5a45@300"
+        );
+        assert_eq!(
+            resolve_voice_name("  tilly "),
+            "4rdlkbxRv4m3UQTW.ba7a5a45@300"
+        );
     }
 
     #[test]

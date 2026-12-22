@@ -8,8 +8,8 @@ use axum::response::Response;
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 
-use phonon_core::engine::{SynthesisRequest, TextChunker, TtsEngine, pcm_f32_to_i16_le};
 use crate::server::AppState;
+use phonon_core::engine::{SynthesisRequest, TextChunker, TtsEngine, pcm_f32_to_i16_le};
 
 /// Incoming JSON message on `/ws/tts`.
 #[derive(Debug, Deserialize)]

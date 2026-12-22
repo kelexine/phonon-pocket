@@ -24,7 +24,9 @@ impl FromStr for SttQuantMode {
         match s.trim().to_ascii_lowercase().as_str() {
             "q8" | "q8_0" | "q80" => Ok(Self::Q8),
             "f32" | "fp32" => Ok(Self::F32),
-            other => Err(format!("unsupported STT quant mode '{other}'; expected 'q8' or 'f32'")),
+            other => Err(format!(
+                "unsupported STT quant mode '{other}'; expected 'q8' or 'f32'"
+            )),
         }
     }
 }
