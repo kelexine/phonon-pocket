@@ -7,6 +7,7 @@ pub mod registry;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
+use std::sync::atomic::Ordering;
 
 use jni::JNIEnv;
 use jni::objects::{JClass, JFloatArray, JObject, JObjectArray, JShortArray, JString, JValue};
@@ -101,7 +102,11 @@ pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeL
         let voice = read_jstring(env, default_voice)?;
         let ms = EngineRegistry::global().load_tts(
             &dir,
-            if quant_str.is_empty() { "q8" } else { &quant_str },
+            if quant_str.is_empty() {
+                "q8"
+            } else {
+                &quant_str
+            },
             if voice.is_empty() { None } else { Some(&voice) },
         )?;
         Ok(ms as jlong)
@@ -160,9 +165,32 @@ pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeG
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeCreateTtsSession(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+) -> jlong {
+    jni_guard(&mut env, 0_i64, |_env| {
+        Ok(EngineRegistry::global().create_tts_session() as jlong)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeCloseTtsSession(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    session_id: jlong,
+) {
+    jni_guard(&mut env, (), |_env| {
+        EngineRegistry::global().close_tts_session(session_id as u64);
+        Ok(())
+    });
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeSynthesizePcm16(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
+    session_id: jlong,
     text: JString<'_>,
     voice: JString<'_>,
     temperature: jfloat,
@@ -176,7 +204,7 @@ pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeS
             return Ok(empty.into_raw());
         }
         let reg = EngineRegistry::global();
-        reg.reset_tts_cancel();
+        let session = reg.tts_session_token(session_id as u64)?;
         let tts = reg.get_tts()?;
 
         let mut chunker = TextChunker::default();
@@ -185,7 +213,7 @@ pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeS
 
         let mut pcm_i16 = Vec::<i16>::new();
         for phrase in phrases {
-            if reg.is_tts_cancelled() {
+            if session.load(Ordering::SeqCst) {
                 break;
             }
             if !has_speakable_content(&phrase) {
@@ -213,6 +241,7 @@ pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeS
 pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeSynthesizeStream(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
+    session_id: jlong,
     text: JString<'_>,
     voice: JString<'_>,
     temperature: jfloat,
@@ -226,7 +255,7 @@ pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeS
             return Ok(0);
         }
         let reg = EngineRegistry::global();
-        reg.reset_tts_cancel();
+        let session = reg.tts_session_token(session_id as u64)?;
         let tts = reg.get_tts()?;
         let sample_rate = tts.sample_rate() as jint;
 
@@ -236,7 +265,7 @@ pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeS
 
         let mut total_samples: i64 = 0;
         'outer: for phrase in phrases {
-            if reg.is_tts_cancelled() {
+            if session.load(Ordering::SeqCst) {
                 break;
             }
             if !has_speakable_content(&phrase) {
@@ -245,7 +274,7 @@ pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeS
             let req = build_request(&phrase, &voice_str, temperature, seed);
             let stream = tts.stream(&req).map_err(|e| e.to_string())?;
             for chunk_res in stream {
-                if reg.is_tts_cancelled() {
+                if session.load(Ordering::SeqCst) {
                     break 'outer;
                 }
                 let samples = chunk_res.map_err(|e| e.to_string())?;
@@ -270,7 +299,6 @@ pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeS
                         .map_err(|e| format!("audio callback return type mismatch: {e}"))?;
                     let _ = env.delete_local_ref(jbytes);
                     if !keep_going {
-                        reg.cancel_tts();
                         break 'outer;
                     }
                 }
@@ -284,9 +312,10 @@ pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeS
 pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeCancelTts(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
+    session_id: jlong,
 ) {
     jni_guard(&mut env, (), |_env| {
-        EngineRegistry::global().cancel_tts();
+        EngineRegistry::global().cancel_tts_session(session_id as u64);
         Ok(())
     });
 }
@@ -301,8 +330,14 @@ pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeL
     jni_guard(&mut env, -1, |env| {
         let dir = read_jstring(env, model_dir)?;
         let quant_str = read_jstring(env, quant)?;
-        let ms = EngineRegistry::global()
-            .load_stt(&dir, if quant_str.is_empty() { "q8" } else { &quant_str })?;
+        let ms = EngineRegistry::global().load_stt(
+            &dir,
+            if quant_str.is_empty() {
+                "q8"
+            } else {
+                &quant_str
+            },
+        )?;
         Ok(ms as jlong)
     })
 }
@@ -341,9 +376,7 @@ pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeT
                 .map(|s| s.into_raw())
                 .map_err(|e| e.to_string());
         }
-        let len = env
-            .get_array_length(&samples)
-            .map_err(|e| e.to_string())? as usize;
+        let len = env.get_array_length(&samples).map_err(|e| e.to_string())? as usize;
         if len == 0 {
             return env
                 .new_string("")
@@ -385,12 +418,18 @@ pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeC
 ) -> jobjectArray {
     jni_guard(&mut env, std::ptr::null_mut(), |env| {
         let raw = read_jstring(env, text)?;
-        let cap = if max_chars > 0 { max_chars as usize } else { 200 };
+        let cap = if max_chars > 0 {
+            max_chars as usize
+        } else {
+            200
+        };
         let mut chunker = TextChunker::default().with_max_chars(cap);
         let mut phrases = chunker.push(&raw);
         phrases.extend(chunker.finish());
 
-        let str_cls = env.find_class("java/lang/String").map_err(|e| e.to_string())?;
+        let str_cls = env
+            .find_class("java/lang/String")
+            .map_err(|e| e.to_string())?;
         let arr: JObjectArray<'_> = env
             .new_object_array(phrases.len() as i32, str_cls, JObject::null())
             .map_err(|e| e.to_string())?;
@@ -429,9 +468,7 @@ pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeV
         if samples.is_null() {
             return Ok(std::ptr::null_mut());
         }
-        let len = env
-            .get_array_length(&samples)
-            .map_err(|e| e.to_string())? as usize;
+        let len = env.get_array_length(&samples).map_err(|e| e.to_string())? as usize;
         if len == 0 {
             return Ok(std::ptr::null_mut());
         }
@@ -467,6 +504,7 @@ pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeV
 pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeOboeStartPlayback(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
+    session_id: jlong,
     sample_rate: jint,
 ) -> jboolean {
     jni_guard(&mut env, 0, |_env| {
@@ -475,12 +513,12 @@ pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeO
             let rate = sample_rate.max(8_000) as u32;
             let sink = phonon_core::audio::oboe_backend::OboeAudioOutput::open(rate)
                 .map_err(|e| e.to_string())?;
-            EngineRegistry::global().set_output_sink(Some(Box::new(sink)));
+            EngineRegistry::global().set_output_sink(session_id as u64, Box::new(sink));
             Ok(1)
         }
         #[cfg(not(all(target_os = "android", feature = "oboe-audio")))]
         {
-            let _ = sample_rate;
+            let _ = (session_id, sample_rate);
             Ok(0)
         }
     })
@@ -490,22 +528,21 @@ pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeO
 pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeOboePushSamples(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
+    session_id: jlong,
     samples: JFloatArray<'_>,
 ) -> jboolean {
     jni_guard(&mut env, 0, |env| {
         if samples.is_null() {
             return Ok(1);
         }
-        let len = env
-            .get_array_length(&samples)
-            .map_err(|e| e.to_string())? as usize;
+        let len = env.get_array_length(&samples).map_err(|e| e.to_string())? as usize;
         if len == 0 {
             return Ok(1);
         }
         let mut buf = vec![0.0_f32; len];
         env.get_float_array_region(&samples, 0, &mut buf)
             .map_err(|e| e.to_string())?;
-        EngineRegistry::global().push_output(&buf)?;
+        EngineRegistry::global().push_output(session_id as u64, &buf)?;
         Ok(1)
     })
 }
@@ -514,9 +551,10 @@ pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeO
 pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeOboeFlushPlayback(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
+    session_id: jlong,
 ) -> jboolean {
     jni_guard(&mut env, 0, |_env| {
-        EngineRegistry::global().flush_output()?;
+        EngineRegistry::global().flush_output(session_id as u64)?;
         Ok(1)
     })
 }
@@ -525,9 +563,10 @@ pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeO
 pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeOboeDrainPlayback(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
+    session_id: jlong,
 ) {
     jni_guard(&mut env, (), |_env| {
-        EngineRegistry::global().drain_output();
+        EngineRegistry::global().drain_output(session_id as u64);
         Ok(())
     });
 }
@@ -536,9 +575,10 @@ pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeO
 pub extern "system" fn Java_dev_kelexine_nativebridge_PhononNativeBridge_nativeOboeStopPlayback(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
+    session_id: jlong,
 ) {
     jni_guard(&mut env, (), |_env| {
-        EngineRegistry::global().set_output_sink(None);
+        EngineRegistry::global().clear_output_sink(session_id as u64);
         Ok(())
     });
 }

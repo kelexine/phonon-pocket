@@ -21,6 +21,10 @@ sealed interface EngineLoadState {
   data class Error(val message: String) : EngineLoadState
 }
 
+/** Opaque handle for one native TTS synthesis call; cancellation is scoped to this session. */
+@JvmInline
+value class TtsSession(val id: Long)
+
 /** Injectable abstraction over native Rust speech operations so every Android module is unit-testable. */
 interface SpeechRuntime {
   val isNativeAvailable: Boolean
@@ -33,10 +37,13 @@ interface SpeechRuntime {
   suspend fun ensureSttLoaded(modelDir: String, quant: String = "q8"): Result<Long>
   fun unloadTts()
   fun unloadStt()
-  fun cancelTts()
+  fun createTtsSession(): TtsSession
+  fun closeTtsSession(session: TtsSession)
+  fun cancelTts(session: TtsSession)
   fun ttsSampleRate(): Int
 
   suspend fun synthesizeStream(
+    session: TtsSession,
     text: String,
     voice: String,
     temperature: Float = -1f,
@@ -155,14 +162,32 @@ object PhononEngineManager : SpeechRuntime {
     _sttState.value = EngineLoadState.Unloaded
   }
 
-  override fun cancelTts() {
-    if (isNativeAvailable) PhononNativeBridge.nativeCancelTts()
+  override fun createTtsSession(): TtsSession =
+    TtsSession(
+      if (isNativeAvailable) {
+        runCatching { PhononNativeBridge.nativeCreateTtsSession() }.getOrDefault(0L)
+      } else {
+        0L
+      },
+    )
+
+  override fun closeTtsSession(session: TtsSession) {
+    if (isNativeAvailable && session.id > 0L) {
+      runCatching { PhononNativeBridge.nativeCloseTtsSession(session.id) }
+    }
+  }
+
+  override fun cancelTts(session: TtsSession) {
+    if (isNativeAvailable && session.id > 0L) {
+      runCatching { PhononNativeBridge.nativeCancelTts(session.id) }
+    }
   }
 
   override fun ttsSampleRate(): Int =
     if (isNativeAvailable) PhononNativeBridge.nativeTtsSampleRate() else 24_000
 
   override suspend fun synthesizeStream(
+    session: TtsSession,
     text: String,
     voice: String,
     temperature: Float,
@@ -176,7 +201,14 @@ object PhononEngineManager : SpeechRuntime {
       return@withContext Result.failure(IllegalStateException("Native TTS library not loaded"))
     }
     runCatching {
-      val frames = PhononNativeBridge.nativeSynthesizeStream(text, voice, temperature, seed, callback)
+      val frames = PhononNativeBridge.nativeSynthesizeStream(
+        session.id,
+        text,
+        voice,
+        temperature,
+        seed,
+        callback,
+      )
       if (frames < 0) error("Native TTS synthesis failed")
       frames
     }

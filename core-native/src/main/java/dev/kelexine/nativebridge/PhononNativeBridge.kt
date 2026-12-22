@@ -87,7 +87,11 @@ object PhononNativeBridge {
   external fun nativeTtsSampleRate(): Int
   external fun nativeGetBuiltinVoicesJson(): String
 
+  external fun nativeCreateTtsSession(): Long
+  external fun nativeCloseTtsSession(sessionId: Long)
+
   external fun nativeSynthesizePcm16(
+    sessionId: Long,
     text: String,
     voice: String,
     temperature: Float,
@@ -95,6 +99,7 @@ object PhononNativeBridge {
   ): ShortArray
 
   external fun nativeSynthesizeStream(
+    sessionId: Long,
     text: String,
     voice: String,
     temperature: Float,
@@ -102,7 +107,7 @@ object PhononNativeBridge {
     callback: NativeAudioChunkCallback,
   ): Int
 
-  external fun nativeCancelTts()
+  external fun nativeCancelTts(sessionId: Long)
 
   external fun nativeLoadStt(modelDir: String, quant: String): Long
   external fun nativeUnloadStt()
@@ -115,11 +120,11 @@ object PhononNativeBridge {
   external fun nativeVadPush(samples: FloatArray, minThreshold: Float): FloatArray?
   external fun nativeVadReset()
 
-  external fun nativeOboeStartPlayback(sampleRate: Int): Boolean
-  external fun nativeOboePushSamples(samples: FloatArray): Boolean
-  external fun nativeOboeFlushPlayback(): Boolean
-  external fun nativeOboeDrainPlayback()
-  external fun nativeOboeStopPlayback()
+  external fun nativeOboeStartPlayback(sessionId: Long, sampleRate: Int): Boolean
+  external fun nativeOboePushSamples(sessionId: Long, samples: FloatArray): Boolean
+  external fun nativeOboeFlushPlayback(sessionId: Long): Boolean
+  external fun nativeOboeDrainPlayback(sessionId: Long)
+  external fun nativeOboeStopPlayback(sessionId: Long)
 
   external fun nativeOboeStartCapture(sampleRate: Int): Boolean
   external fun nativeOboePollCapture(maxChunks: Int): FloatArray

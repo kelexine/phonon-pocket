@@ -11,6 +11,7 @@ import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.util.Log
 import dev.kelexine.nativebridge.PhononNativeBridge
+import dev.kelexine.nativebridge.TtsSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -35,16 +36,20 @@ class PhononAudioPlayer {
 
   private var useOboe = false
   private var audioTrack: AudioTrack? = null
+  private var sessionId: Long = 0L
   private val lock = Any()
 
   @Volatile
   var activeBackend: AudioBackendKind = AudioBackendKind.OBOE_NATIVE
     private set
 
-  fun start(sampleRateHz: Int = 24_000): AudioBackendKind = synchronized(lock) {
-    stop()
+  fun start(sampleRateHz: Int = 24_000, session: TtsSession? = null): AudioBackendKind = synchronized(lock) {
+    stopLocked()
+    sessionId = session?.id ?: 0L
     if (PhononNativeBridge.isLibraryLoaded) {
-      val opened = runCatching { PhononNativeBridge.nativeOboeStartPlayback(sampleRateHz) }.getOrDefault(false)
+      val opened = runCatching {
+        PhononNativeBridge.nativeOboeStartPlayback(sessionId, sampleRateHz)
+      }.getOrDefault(false)
       if (opened) {
         useOboe = true
         activeBackend = AudioBackendKind.OBOE_NATIVE
@@ -84,12 +89,13 @@ class PhononAudioPlayer {
   }
 
   /** Write 16-bit little-endian mono PCM bytes (directly from native TTS stream callback). */
-  fun writePcm16Le(bytes: ByteArray) {
+  fun writePcm16Le(bytes: ByteArray, session: TtsSession? = null) {
     if (bytes.isEmpty()) return
     synchronized(lock) {
+      if (!matches(session)) return
       if (useOboe) {
         val floats = pcm16LeToFloatArray(bytes)
-        runCatching { PhononNativeBridge.nativeOboePushSamples(floats) }
+        runCatching { PhononNativeBridge.nativeOboePushSamples(sessionId, floats) }
       } else {
         audioTrack?.write(bytes, 0, bytes.size, AudioTrack.WRITE_BLOCKING)
       }
@@ -97,30 +103,40 @@ class PhononAudioPlayer {
   }
 
   /** Instantly discard buffered playback audio for low-latency barge-in interruption. */
-  fun flushImmediate() = synchronized(lock) {
-    if (useOboe) {
-      runCatching { PhononNativeBridge.nativeOboeFlushPlayback() }
-    } else {
-      audioTrack?.let { track ->
-        runCatching {
-          track.pause()
-          track.flush()
-          track.play()
+  fun flushImmediate(session: TtsSession? = null) {
+    synchronized(lock) {
+      if (!matches(session)) return
+      if (useOboe) {
+        runCatching { PhononNativeBridge.nativeOboeFlushPlayback(sessionId) }
+      } else {
+        audioTrack?.let { track ->
+          runCatching {
+            track.pause()
+            track.flush()
+            track.play()
+          }
         }
       }
     }
   }
 
-  fun drain() {
-    val oboe = synchronized(lock) { useOboe }
-    if (oboe) {
-      runCatching { PhononNativeBridge.nativeOboeDrainPlayback() }
+  fun drain(session: TtsSession? = null) {
+    synchronized(lock) {
+      if (!matches(session) || !useOboe) return
+      runCatching { PhononNativeBridge.nativeOboeDrainPlayback(sessionId) }
     }
   }
 
-  fun stop() = synchronized(lock) {
+  fun stop(session: TtsSession? = null) {
+    synchronized(lock) {
+      if (!matches(session)) return
+      stopLocked()
+    }
+  }
+
+  private fun stopLocked() {
     if (useOboe) {
-      runCatching { PhononNativeBridge.nativeOboeStopPlayback() }
+      runCatching { PhononNativeBridge.nativeOboeStopPlayback(sessionId) }
       useOboe = false
     }
     audioTrack?.let { track ->
@@ -132,7 +148,10 @@ class PhononAudioPlayer {
       }
     }
     audioTrack = null
+    sessionId = 0L
   }
+
+  private fun matches(session: TtsSession?): Boolean = session == null || session.id == sessionId
 }
 
 /**

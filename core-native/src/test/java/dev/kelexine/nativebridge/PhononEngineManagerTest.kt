@@ -95,7 +95,9 @@ class PhononEngineManagerTest {
     assertTrue(emptyStt.isSuccess)
     assertEquals("", emptyStt.getOrNull())
 
-    val emptyTts = PhononEngineManager.synthesizeStream("   !!!  ", "Tilly") { _, _ -> true }
+    val session = PhononEngineManager.createTtsSession()
+    val emptyTts = PhononEngineManager.synthesizeStream(session, "   !!!  ", "Tilly") { _, _ -> true }
+    PhononEngineManager.closeTtsSession(session)
     assertTrue(emptyTts.isSuccess)
     assertEquals(0, emptyTts.getOrNull())
   }

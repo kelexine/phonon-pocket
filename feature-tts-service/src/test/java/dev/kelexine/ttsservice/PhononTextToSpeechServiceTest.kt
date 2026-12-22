@@ -12,6 +12,7 @@ import dev.kelexine.nativebridge.EngineLoadState
 import dev.kelexine.nativebridge.NativeAudioChunkCallback
 import dev.kelexine.nativebridge.PhononNativeBridge
 import dev.kelexine.nativebridge.SpeechRuntime
+import dev.kelexine.nativebridge.TtsSession
 import dev.kelexine.nativebridge.VoiceProfile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,7 +38,11 @@ class PhononTextToSpeechServiceTest {
     override val sttState: StateFlow<EngineLoadState> = MutableStateFlow(EngineLoadState.Unloaded)
 
     var lastSynthesizedVoice: String? = null
-    var cancelCalled: Boolean = false
+    var lastSession: TtsSession? = null
+    val cancelledSessions = mutableListOf<TtsSession>()
+    val closedSessions = mutableListOf<TtsSession>()
+    var onSynthesize: (() -> Unit)? = null
+    private var nextSessionId = 1L
 
     override fun builtinVoices(): List<VoiceProfile> = PhononNativeBridge.fallbackVoices
     override suspend fun ensureTtsLoaded(modelDir: String, quant: String, defaultVoice: String): Result<Long> =
@@ -46,19 +51,26 @@ class PhononTextToSpeechServiceTest {
     override suspend fun ensureSttLoaded(modelDir: String, quant: String): Result<Long> = Result.success(100L)
     override fun unloadTts() = Unit
     override fun unloadStt() = Unit
-    override fun cancelTts() {
-      cancelCalled = true
+    override fun createTtsSession(): TtsSession = TtsSession(nextSessionId++)
+    override fun closeTtsSession(session: TtsSession) {
+      closedSessions.add(session)
+    }
+    override fun cancelTts(session: TtsSession) {
+      cancelledSessions.add(session)
     }
 
     override fun ttsSampleRate(): Int = 24_000
     override suspend fun synthesizeStream(
+      session: TtsSession,
       text: String,
       voice: String,
       temperature: Float,
       seed: Long,
       callback: NativeAudioChunkCallback,
     ): Result<Int> {
+      lastSession = session
       lastSynthesizedVoice = voice
+      onSynthesize?.invoke()
       var total = 0
       for (chunk in chunksToEmit) {
         val keepGoing = callback.onAudioChunk(chunk, 24_000)
@@ -164,12 +176,17 @@ class PhononTextToSpeechServiceTest {
   }
 
   @Test
-  fun `onStop cancels active native synthesis`() {
+  fun `onStop cancels only the active synthesis session`() {
     val service = Robolectric.setupService(PhononTextToSpeechService::class.java)
     val fake = FakeSpeechRuntime()
     service.runtime = fake
+    fake.onSynthesize = { service.onStop() }
 
-    service.onStop()
-    assertTrue(fake.cancelCalled)
+    val cb = RecordingSynthesisCallback()
+    service.onSynthesizeText(SynthesisRequest("Hello Phonon Pocket", android.os.Bundle()), cb)
+
+    assertEquals(listOf(fake.lastSession), fake.cancelledSessions)
+    assertEquals(listOf(fake.lastSession), fake.closedSessions)
+    assertTrue(cb.doneCalled)
   }
 }

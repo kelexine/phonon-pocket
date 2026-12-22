@@ -2,8 +2,9 @@
 // Date: 2026-12-21
 // Purpose: Thread-safe in-memory EngineRegistry keeping TTS/STT models and Oboe audio streams hot across Android calls.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Instant;
 
@@ -13,12 +14,18 @@ use phonon_core::config::{EngineConfig, QuantMode};
 use phonon_core::engine::TtsEngine;
 use phonon_core::stt::{SttConfig, SttEngine, SttQuantMode};
 
+struct OwnedOutputSink {
+    owner_session: u64,
+    sink: Box<dyn AudioOutputSink>,
+}
+
 pub struct EngineRegistry {
     tts: RwLock<Option<Arc<TtsEngine>>>,
     stt: RwLock<Option<Arc<SttEngine>>>,
-    tts_cancelled: AtomicBool,
+    next_tts_session_id: AtomicU64,
+    tts_sessions: Mutex<HashMap<u64, Arc<AtomicBool>>>,
     vad: Mutex<UtteranceSegmenter>,
-    output_sink: Mutex<Option<Box<dyn AudioOutputSink>>>,
+    output_sink: Mutex<Option<OwnedOutputSink>>,
     input_source: Mutex<Option<Box<dyn AudioInputSource>>>,
 }
 
@@ -27,7 +34,8 @@ impl EngineRegistry {
         Self {
             tts: RwLock::new(None),
             stt: RwLock::new(None),
-            tts_cancelled: AtomicBool::new(false),
+            next_tts_session_id: AtomicU64::new(0),
+            tts_sessions: Mutex::new(HashMap::new()),
             vad: Mutex::new(UtteranceSegmenter::new(16_000)),
             output_sink: Mutex::new(None),
             input_source: Mutex::new(None),
@@ -81,7 +89,7 @@ impl EngineRegistry {
     }
 
     pub fn unload_tts(&self) {
-        self.cancel_tts();
+        self.cancel_all_tts();
         if let Ok(mut guard) = self.tts.write() {
             *guard = None;
         }
@@ -124,20 +132,65 @@ impl EngineRegistry {
         }
     }
 
-    pub fn cancel_tts(&self) {
-        self.tts_cancelled.store(true, Ordering::SeqCst);
-        let _ = self.flush_output();
+    pub fn create_tts_session(&self) -> u64 {
+        let id = self
+            .next_tts_session_id
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_add(1);
+        if let Ok(mut sessions) = self.tts_sessions.lock() {
+            sessions.insert(id, Arc::new(AtomicBool::new(false)));
+        }
+        id
     }
 
-    pub fn reset_tts_cancel(&self) {
-        self.tts_cancelled.store(false, Ordering::SeqCst);
+    pub fn close_tts_session(&self, session_id: u64) {
+        if let Ok(mut sessions) = self.tts_sessions.lock() {
+            sessions.remove(&session_id);
+        }
     }
 
-    pub fn is_tts_cancelled(&self) -> bool {
-        self.tts_cancelled.load(Ordering::SeqCst)
+    pub fn tts_session_token(&self, session_id: u64) -> Result<Arc<AtomicBool>, String> {
+        let sessions = self
+            .tts_sessions
+            .lock()
+            .map_err(|_| "TTS session registry lock poisoned".to_string())?;
+        sessions
+            .get(&session_id)
+            .map(Arc::clone)
+            .ok_or_else(|| format!("TTS session {session_id} is not active"))
     }
 
-    pub fn vad_push(&self, samples: &[f32], min_threshold: f32) -> Result<Option<Vec<f32>>, String> {
+    pub fn cancel_tts_session(&self, session_id: u64) {
+        let existed = if let Ok(sessions) = self.tts_sessions.lock() {
+            match sessions.get(&session_id) {
+                Some(token) => {
+                    token.store(true, Ordering::SeqCst);
+                    true
+                }
+                None => false,
+            }
+        } else {
+            false
+        };
+        if existed {
+            let _ = self.flush_output(session_id);
+        }
+    }
+
+    pub fn cancel_all_tts(&self) {
+        if let Ok(sessions) = self.tts_sessions.lock() {
+            for token in sessions.values() {
+                token.store(true, Ordering::SeqCst);
+            }
+        }
+        let _ = self.flush_output(0);
+    }
+
+    pub fn vad_push(
+        &self,
+        samples: &[f32],
+        min_threshold: f32,
+    ) -> Result<Option<Vec<f32>>, String> {
         let mut guard = self
             .vad
             .lock()
@@ -155,42 +208,64 @@ impl EngineRegistry {
         }
     }
 
-    pub fn set_output_sink(&self, sink: Option<Box<dyn AudioOutputSink>>) {
+    pub fn set_output_sink(&self, owner_session: u64, sink: Box<dyn AudioOutputSink>) {
         if let Ok(mut guard) = self.output_sink.lock() {
             if let Some(prev) = guard.take() {
-                prev.stop();
+                prev.sink.stop();
             }
-            *guard = sink;
+            *guard = Some(OwnedOutputSink {
+                owner_session,
+                sink,
+            });
         }
     }
 
-    pub fn push_output(&self, samples: &[f32]) -> Result<(), String> {
+    pub fn clear_output_sink(&self, session_id: u64) {
+        if let Ok(mut guard) = self.output_sink.lock() {
+            let matches = guard
+                .as_ref()
+                .is_some_and(|entry| session_id == 0 || entry.owner_session == session_id);
+            if matches && let Some(prev) = guard.take() {
+                prev.sink.stop();
+            }
+        }
+    }
+
+    pub fn push_output(&self, session_id: u64, samples: &[f32]) -> Result<(), String> {
         let guard = self
             .output_sink
             .lock()
             .map_err(|_| "output sink mutex poisoned".to_string())?;
         match guard.as_ref() {
-            Some(sink) => sink.push_samples(samples).map_err(|e| e.to_string()),
+            Some(entry) if session_id == 0 || entry.owner_session == session_id => {
+                entry.sink.push_samples(samples).map_err(|e| e.to_string())
+            }
+            Some(_) => Err(format!(
+                "audio output sink belongs to another session (requested {session_id})"
+            )),
             None => Err("no active audio output sink".to_string()),
         }
     }
 
-    pub fn flush_output(&self) -> Result<(), String> {
+    pub fn flush_output(&self, session_id: u64) -> Result<(), String> {
         let guard = self
             .output_sink
             .lock()
             .map_err(|_| "output sink mutex poisoned".to_string())?;
-        if let Some(sink) = guard.as_ref() {
-            sink.flush().map_err(|e| e.to_string())?;
+        if let Some(entry) = guard.as_ref()
+            && (session_id == 0 || entry.owner_session == session_id)
+        {
+            entry.sink.flush().map_err(|e| e.to_string())?;
         }
         Ok(())
     }
 
-    pub fn drain_output(&self) {
+    pub fn drain_output(&self, session_id: u64) {
         if let Ok(guard) = self.output_sink.lock()
-            && let Some(sink) = guard.as_ref()
+            && let Some(entry) = guard.as_ref()
+            && (session_id == 0 || entry.owner_session == session_id)
         {
-            sink.drain();
+            entry.sink.drain();
         }
     }
 
@@ -229,7 +304,7 @@ impl EngineRegistry {
 
     pub fn trim_memory(&self, level: i32) {
         if level >= 80 {
-            self.set_output_sink(None);
+            self.clear_output_sink(0);
             self.set_input_source(None);
             self.unload_stt();
             self.unload_tts();
@@ -245,25 +320,53 @@ mod tests {
     use phonon_core::audio::MemoryAudioSink;
 
     #[test]
-    fn registry_manages_sink_cancel_and_trim_safely() {
+    fn registry_manages_sessions_sink_cancel_and_trim_safely() {
         let reg = EngineRegistry::new();
         assert!(!reg.is_tts_loaded());
         assert!(!reg.is_stt_loaded());
 
+        let first = reg.create_tts_session();
+        let second = reg.create_tts_session();
+        assert_ne!(first, second);
+        let first_token = reg.tts_session_token(first).unwrap();
+        let second_token = reg.tts_session_token(second).unwrap();
+
         let sink = MemoryAudioSink::new(24_000);
         let probe = sink.clone();
-        reg.set_output_sink(Some(Box::new(sink)));
-        reg.push_output(&[0.5, -0.5]).unwrap();
+        reg.set_output_sink(first, Box::new(sink));
+        reg.push_output(first, &[0.5, -0.5]).unwrap();
         assert_eq!(probe.snapshot(), vec![0.5, -0.5]);
 
-        reg.cancel_tts();
-        assert!(reg.is_tts_cancelled());
+        // Cancelling a different session must not stop the first session or flush its sink.
+        reg.cancel_tts_session(second);
+        assert!(second_token.load(Ordering::SeqCst));
+        assert!(!first_token.load(Ordering::SeqCst));
+        assert_eq!(probe.snapshot(), vec![0.5, -0.5]);
+        assert!(reg.push_output(second, &[0.1]).is_err());
+
+        reg.cancel_tts_session(first);
+        assert!(first_token.load(Ordering::SeqCst));
         assert!(probe.snapshot().is_empty());
 
-        reg.reset_tts_cancel();
-        assert!(!reg.is_tts_cancelled());
+        reg.close_tts_session(first);
+        assert!(reg.tts_session_token(first).is_err());
+        reg.close_tts_session(second);
 
         reg.trim_memory(80);
         assert!(probe.is_stopped());
+    }
+
+    #[test]
+    fn unload_tts_cancels_every_active_session() {
+        let reg = EngineRegistry::new();
+        let first = reg.create_tts_session();
+        let second = reg.create_tts_session();
+        let first_token = reg.tts_session_token(first).unwrap();
+        let second_token = reg.tts_session_token(second).unwrap();
+
+        reg.unload_tts();
+
+        assert!(first_token.load(Ordering::SeqCst));
+        assert!(second_token.load(Ordering::SeqCst));
     }
 }

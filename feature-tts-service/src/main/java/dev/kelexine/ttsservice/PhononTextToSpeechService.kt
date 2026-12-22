@@ -18,6 +18,7 @@ import dev.kelexine.models.ModelIntegrityValidator
 import dev.kelexine.nativebridge.NativeAudioChunkCallback
 import dev.kelexine.nativebridge.PhononEngineManager
 import dev.kelexine.nativebridge.SpeechRuntime
+import dev.kelexine.nativebridge.TtsSession
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.util.Locale
@@ -72,8 +73,15 @@ class PhononTextToSpeechService : TextToSpeechService() {
     }
   }
 
+  private data class ActiveSynthesis(
+    val session: TtsSession,
+    val stopRequested: AtomicBoolean,
+  )
+
   internal var runtime: SpeechRuntime = PhononEngineManager
-  private val stopRequested = AtomicBoolean(false)
+
+  @Volatile
+  private var activeSynthesis: ActiveSynthesis? = null
 
   @Volatile
   private var activeVoiceName: String = "Tilly"
@@ -156,70 +164,86 @@ class PhononTextToSpeechService : TextToSpeechService() {
   }
 
   public override fun onStop() {
-    stopRequested.set(true)
-    runtime.cancelTts()
+    activeSynthesis?.let { active ->
+      active.stopRequested.set(true)
+      runtime.cancelTts(active.session)
+    }
   }
 
   public override fun onSynthesizeText(request: SynthesisRequest?, callback: SynthesisCallback?) {
     if (request == null || callback == null) return
-    stopRequested.set(false)
+    val stopRequested = AtomicBoolean(false)
+    val session = runtime.createTtsSession()
+    val active = ActiveSynthesis(session, stopRequested)
+    activeSynthesis = active
+    try {
+      val text = request.charSequenceText?.toString().orEmpty().trim()
+      val requestedVoice = voiceNameFromId(request.voiceName)
+        ?.takeIf { candidate -> runtime.builtinVoices().any { it.name.equals(candidate, ignoreCase = true) } }
+        ?: TtsServicePreferences.getDefaultVoice(this)
 
-    val text = request.charSequenceText?.toString().orEmpty().trim()
-    val requestedVoice = voiceNameFromId(request.voiceName)
-      ?.takeIf { candidate -> runtime.builtinVoices().any { it.name.equals(candidate, ignoreCase = true) } }
-      ?: TtsServicePreferences.getDefaultVoice(this)
+      // Handle empty / punctuation-only inputs cleanly without failing the caller.
+      if (text.isEmpty() || text.none { it.isLetterOrDigit() }) {
+        callback.start(DEFAULT_SAMPLE_RATE, AudioFormat.ENCODING_PCM_16BIT, 1)
+        callback.done()
+        return
+      }
 
-    // Handle empty / punctuation-only inputs cleanly without failing the caller.
-    if (text.isEmpty() || text.none { it.isLetterOrDigit() }) {
-      callback.start(DEFAULT_SAMPLE_RATE, AudioFormat.ENCODING_PCM_16BIT, 1)
-      callback.done()
-      return
-    }
+      val dir = TtsServicePreferences.ttsModelDir(this)
+      val loadResult = runBlocking {
+        runtime.ensureTtsLoaded(dir.absolutePath, "q8", requestedVoice)
+      }
+      if (loadResult.isFailure) {
+        Log.e(TAG, "Cannot synthesize: TTS weights not loaded", loadResult.exceptionOrNull())
+        callback.error(TextToSpeech.ERROR_NOT_INSTALLED_YET)
+        return
+      }
 
-    val dir = TtsServicePreferences.ttsModelDir(this)
-    val loadResult = runBlocking {
-      runtime.ensureTtsLoaded(dir.absolutePath, "q8", requestedVoice)
-    }
-    if (loadResult.isFailure) {
-      Log.e(TAG, "Cannot synthesize: TTS weights not loaded", loadResult.exceptionOrNull())
-      callback.error(TextToSpeech.ERROR_NOT_INSTALLED_YET)
-      return
-    }
+      val sampleRate = runtime.ttsSampleRate().coerceAtLeast(8_000)
+      if (callback.start(sampleRate, AudioFormat.ENCODING_PCM_16BIT, 1) != TextToSpeech.SUCCESS) {
+        return
+      }
+      if (stopRequested.get()) {
+        callback.done()
+        return
+      }
 
-    val sampleRate = runtime.ttsSampleRate().coerceAtLeast(8_000)
-    if (callback.start(sampleRate, AudioFormat.ENCODING_PCM_16BIT, 1) != TextToSpeech.SUCCESS) {
-      return
-    }
-
-    val maxChunkBytes = callback.maxBufferSize.coerceAtLeast(2048)
-    val synthResult = runBlocking {
-      runtime.synthesizeStream(
-        text = text,
-        voice = requestedVoice,
-        callback = NativeAudioChunkCallback { bytes, _ ->
-          if (stopRequested.get()) return@NativeAudioChunkCallback false
-          var offset = 0
-          while (offset < bytes.size) {
+      val maxChunkBytes = callback.maxBufferSize.coerceAtLeast(2048)
+      val synthResult = runBlocking {
+        runtime.synthesizeStream(
+          session = session,
+          text = text,
+          voice = requestedVoice,
+          callback = NativeAudioChunkCallback { bytes, _ ->
             if (stopRequested.get()) return@NativeAudioChunkCallback false
-            val sliceLen = minOf(maxChunkBytes, bytes.size - offset)
-            val status = callback.audioAvailable(bytes, offset, sliceLen)
-            if (status != TextToSpeech.SUCCESS) {
-              return@NativeAudioChunkCallback false
+            var offset = 0
+            while (offset < bytes.size) {
+              if (stopRequested.get()) return@NativeAudioChunkCallback false
+              val sliceLen = minOf(maxChunkBytes, bytes.size - offset)
+              val status = callback.audioAvailable(bytes, offset, sliceLen)
+              if (status != TextToSpeech.SUCCESS) {
+                return@NativeAudioChunkCallback false
+              }
+              offset += sliceLen
             }
-            offset += sliceLen
-          }
-          true
-        },
-      )
-    }
+            true
+          },
+        )
+      }
 
-    if (stopRequested.get()) {
-      callback.done()
-    } else if (synthResult.isSuccess) {
-      callback.done()
-    } else {
-      Log.e(TAG, "Synthesis error", synthResult.exceptionOrNull())
-      callback.error(TextToSpeech.ERROR_SYNTHESIS)
+      if (stopRequested.get()) {
+        callback.done()
+      } else if (synthResult.isSuccess) {
+        callback.done()
+      } else {
+        Log.e(TAG, "Synthesis error", synthResult.exceptionOrNull())
+        callback.error(TextToSpeech.ERROR_SYNTHESIS)
+      }
+    } finally {
+      if (activeSynthesis === active) {
+        activeSynthesis = null
+      }
+      runtime.closeTtsSession(session)
     }
   }
 

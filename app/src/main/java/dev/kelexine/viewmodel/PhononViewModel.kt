@@ -36,6 +36,7 @@ import dev.kelexine.nativebridge.EngineLoadState
 import dev.kelexine.nativebridge.NativeAudioChunkCallback
 import dev.kelexine.nativebridge.PhononEngineManager
 import dev.kelexine.nativebridge.SpeechRuntime
+import dev.kelexine.nativebridge.TtsSession
 import dev.kelexine.nativebridge.VoiceProfile
 import dev.kelexine.ttsservice.TtsServicePreferences
 import kotlinx.coroutines.CancellationException
@@ -107,8 +108,14 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   private val conversationHistory = mutableListOf<ChatMessage>()
+  private val historyLock = Any()
+  private var nextTurnId = 0L
+  private var currentTurnId = 0L
   private var activeTurnJob: Job? = null
   private var activePreviewJob: Job? = null
+  private val ttsSessionLock = Any()
+  private var activeTurnTtsSession: TtsSession? = null
+  private var activePreviewTtsSession: TtsSession? = null
   private val downloadJobs = mutableMapOf<ModelBundleId, Job>()
 
   private val _uiState = MutableStateFlow(
@@ -310,6 +317,7 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
     audioSession.requestVoiceFocus()
     activeTurnJob?.cancel()
     activeTurnJob = viewModelScope.launch {
+      val job = coroutineContext[Job]
       try {
         _uiState.update { it.copy(turnPhase = VoiceTurnPhase.RECORDING, statusBanner = null) }
         val pcm16k = pttRecorder.recordUntilStopped()
@@ -344,16 +352,20 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
 
         runLlmAndStreamSpeech(transcript)
       } catch (_: CancellationException) {
-        _uiState.update { it.copy(turnPhase = VoiceTurnPhase.IDLE, liveRms = 0f) }
-      } catch (e: Exception) {
-        _uiState.update {
-          it.copy(
-            turnPhase = VoiceTurnPhase.IDLE,
-            liveRms = 0f,
-            statusBanner = e.message ?: "Voice turn failed",
-          )
+        if (activeTurnJob === job) {
+          _uiState.update { it.copy(turnPhase = VoiceTurnPhase.IDLE, liveRms = 0f) }
         }
-        audioSession.abandonFocus()
+      } catch (e: Exception) {
+        if (activeTurnJob === job) {
+          _uiState.update {
+            it.copy(
+              turnPhase = VoiceTurnPhase.IDLE,
+              liveRms = 0f,
+              statusBanner = e.message ?: "Voice turn failed",
+            )
+          }
+          audioSession.abandonFocus()
+        }
       }
     }
   }
@@ -366,20 +378,92 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
     cancelPreviewSpeech()
     audioSession.requestVoiceFocus()
     activeTurnJob = viewModelScope.launch {
+      val job = coroutineContext[Job]
       try {
         runLlmAndStreamSpeech(text)
       } catch (_: CancellationException) {
-        _uiState.update { it.copy(turnPhase = VoiceTurnPhase.IDLE) }
-      } catch (e: Exception) {
-        _uiState.update {
-          it.copy(
-            turnPhase = VoiceTurnPhase.IDLE,
-            statusBanner = e.message ?: "Chat turn failed",
-          )
+        if (activeTurnJob === job) {
+          _uiState.update { it.copy(turnPhase = VoiceTurnPhase.IDLE) }
         }
-        audioSession.abandonFocus()
+      } catch (e: Exception) {
+        if (activeTurnJob === job) {
+          _uiState.update {
+            it.copy(
+              turnPhase = VoiceTurnPhase.IDLE,
+              statusBanner = e.message ?: "Chat turn failed",
+            )
+          }
+          audioSession.abandonFocus()
+        }
       }
     }
+  }
+
+  private data class TurnStart(
+    val turnId: Long,
+    val history: List<ChatMessage>,
+  )
+
+  private fun beginTurn(systemPrompt: String, userText: String, maxHistoryMessages: Int): TurnStart =
+    synchronized(historyLock) {
+      val turnId = nextTurnId + 1
+      nextTurnId = turnId
+      currentTurnId = turnId
+      if (conversationHistory.isEmpty() && systemPrompt.isNotBlank()) {
+        conversationHistory.add(ChatMessage("system", systemPrompt))
+      }
+      conversationHistory.add(ChatMessage("user", userText))
+      ConversationHistoryManager.trimHistory(conversationHistory, maxHistoryMessages)
+      TurnStart(turnId, conversationHistory.toList())
+    }
+
+  private fun recordTurnOutcome(turnId: Long, reply: String?, failed: Boolean) {
+    synchronized(historyLock) {
+      if (currentTurnId != turnId) return
+      ConversationHistoryManager.recordTurnOutcome(conversationHistory, reply, failed)
+    }
+  }
+
+  private fun createTurnTtsSession(): TtsSession {
+    val session = runtime.createTtsSession()
+    synchronized(ttsSessionLock) { activeTurnTtsSession = session }
+    return session
+  }
+
+  private fun releaseTurnTtsSession(session: TtsSession) {
+    synchronized(ttsSessionLock) {
+      if (activeTurnTtsSession == session) activeTurnTtsSession = null
+    }
+    runtime.closeTtsSession(session)
+  }
+
+  private fun cancelTurnTtsSession(): TtsSession? {
+    val session = synchronized(ttsSessionLock) {
+      activeTurnTtsSession.also { activeTurnTtsSession = null }
+    }
+    if (session != null) runtime.cancelTts(session)
+    return session
+  }
+
+  private fun createPreviewTtsSession(): TtsSession {
+    val session = runtime.createTtsSession()
+    synchronized(ttsSessionLock) { activePreviewTtsSession = session }
+    return session
+  }
+
+  private fun releasePreviewTtsSession(session: TtsSession) {
+    synchronized(ttsSessionLock) {
+      if (activePreviewTtsSession == session) activePreviewTtsSession = null
+    }
+    runtime.closeTtsSession(session)
+  }
+
+  private fun cancelPreviewTtsSession(): TtsSession? {
+    val session = synchronized(ttsSessionLock) {
+      activePreviewTtsSession.also { activePreviewTtsSession = null }
+    }
+    if (session != null) runtime.cancelTts(session)
+    return session
   }
 
   private suspend fun runLlmAndStreamSpeech(userText: String) {
@@ -387,11 +471,7 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
     val cfg = baseCfg.copy(apiKey = settingsStore.loadProviderApiKey(baseCfg.providerType))
     val selectedVoice = _uiState.value.settings.selectedVoice
 
-    if (conversationHistory.isEmpty() && cfg.systemPrompt.isNotBlank()) {
-      conversationHistory.add(ChatMessage("system", cfg.systemPrompt))
-    }
-    conversationHistory.add(ChatMessage("user", userText))
-    ConversationHistoryManager.trimHistory(conversationHistory, cfg.maxHistoryMessages)
+    val turn = beginTurn(cfg.systemPrompt, userText, cfg.maxHistoryMessages)
 
     val assistantBubbleId = UUID.randomUUID().toString()
     _uiState.update { state ->
@@ -403,49 +483,64 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
       )
     }
 
-    // Prepare TTS if installed so sentences stream out over Oboe as soon as phrases complete.
-    val ttsInstalled = _uiState.value.modelStatuses[ModelBundleId.PHONON_TTS_4_5M_Q8] is ModelStatus.Installed
-    val ttsReady = if (ttsInstalled) {
-      val dir = modelManager.bundleDir(ModelBundleId.PHONON_TTS_4_5M_Q8)
-      runtime.ensureTtsLoaded(dir.absolutePath, "q8", selectedVoice).isSuccess
-    } else {
-      false
-    }
-
     val phraseQueue = Channel<String>(capacity = Channel.UNLIMITED)
-    val ttsJob = if (ttsReady) {
-      viewModelScope.launch(Dispatchers.Default) {
-        val backend = audioPlayer.start(runtime.ttsSampleRate())
-        _uiState.update { it.copy(audioBackend = backend) }
-        try {
-          for (phrase in phraseQueue) {
-            if (phrase.none { it.isLetterOrDigit() }) continue
-            _uiState.update { it.copy(turnPhase = VoiceTurnPhase.SPEAKING) }
-            runtime.synthesizeStream(
-              text = phrase,
-              voice = selectedVoice,
-              callback = NativeAudioChunkCallback { bytes, _ ->
-                audioPlayer.writePcm16Le(bytes)
-                true
-              },
-            )
-          }
-          audioPlayer.drain()
-        } finally {
-          audioPlayer.stop()
-        }
-      }
-    } else {
-      null
-    }
-
-    val spokenBuffer = StringBuilder()
     val visibleReply = StringBuilder()
     val reasoningReply = StringBuilder()
-    var failed = false
+    val spokenBuffer = StringBuilder()
+    var ttsSession: TtsSession? = null
+    var ttsJob: Job? = null
 
     try {
-      llmProvider.streamChat(cfg, conversationHistory.toList()).collect { event ->
+      // Prepare TTS if installed so sentences stream out over Oboe as soon as phrases complete.
+      val ttsInstalled = _uiState.value.modelStatuses[ModelBundleId.PHONON_TTS_4_5M_Q8] is ModelStatus.Installed
+      val ttsReady = if (ttsInstalled) {
+        val dir = modelManager.bundleDir(ModelBundleId.PHONON_TTS_4_5M_Q8)
+        runtime.ensureTtsLoaded(dir.absolutePath, "q8", selectedVoice).isSuccess
+      } else {
+        false
+      }
+
+      if (ttsReady) {
+        val session = createTurnTtsSession()
+        ttsSession = session
+        ttsJob = viewModelScope.launch(Dispatchers.Default) {
+          try {
+            val backend = audioPlayer.start(runtime.ttsSampleRate(), session)
+            _uiState.update { it.copy(audioBackend = backend) }
+            for (phrase in phraseQueue) {
+              if (phrase.none { it.isLetterOrDigit() }) continue
+              _uiState.update { it.copy(turnPhase = VoiceTurnPhase.SPEAKING) }
+              val synth = runtime.synthesizeStream(
+                session = session,
+                text = phrase,
+                voice = selectedVoice,
+                callback = NativeAudioChunkCallback { bytes, _ ->
+                  audioPlayer.writePcm16Le(bytes, session)
+                  true
+                },
+              )
+              if (synth.isFailure) {
+                val detail = synth.exceptionOrNull()?.message ?: "native synthesis failed"
+                _uiState.update { it.copy(statusBanner = "TTS playback failed: $detail") }
+                phraseQueue.cancel()
+                break
+              }
+            }
+            audioPlayer.drain(session)
+          } catch (ce: CancellationException) {
+            throw ce
+          } catch (e: Exception) {
+            _uiState.update {
+              it.copy(statusBanner = "TTS playback failed: ${e.message ?: e.javaClass.simpleName}")
+            }
+          } finally {
+            audioPlayer.stop(session)
+            releaseTurnTtsSession(session)
+          }
+        }
+      }
+
+      llmProvider.streamChat(cfg, turn.history).collect { event ->
         when (event) {
           is LlmStreamEvent.TokenDelta -> {
             if (event.isReasoning) {
@@ -467,26 +562,28 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
           }
         }
       }
-    } catch (ce: CancellationException) {
-      failed = true
       phraseQueue.close()
-      runtime.cancelTts()
-      audioPlayer.flushImmediate()
+      ttsJob?.join()
+    } catch (ce: CancellationException) {
+      phraseQueue.cancel()
+      ttsSession?.let { runtime.cancelTts(it) }
+      audioPlayer.flushImmediate(ttsSession)
       ttsJob?.cancel()
+      ttsSession?.let { releaseTurnTtsSession(it) }
       updateBubble(
         id = assistantBubbleId,
         text = visibleReply.toString().ifBlank { "(Interrupted)" },
         reasoning = reasoningReply.toString(),
         isStreaming = false,
       )
-      ConversationHistoryManager.recordTurnOutcome(conversationHistory, visibleReply.toString(), failed = visibleReply.isBlank())
+      recordTurnOutcome(turn.turnId, visibleReply.toString(), failed = visibleReply.isBlank())
       throw ce
     } catch (e: Exception) {
-      failed = true
-      phraseQueue.close()
-      runtime.cancelTts()
-      audioPlayer.flushImmediate()
+      phraseQueue.cancel()
+      ttsSession?.let { runtime.cancelTts(it) }
+      audioPlayer.flushImmediate(ttsSession)
       ttsJob?.cancel()
+      ttsSession?.let { releaseTurnTtsSession(it) }
       val errText = "LLM error: ${e.message ?: "Unable to reach ${cfg.baseUrl}"}"
       updateBubble(
         id = assistantBubbleId,
@@ -495,14 +592,11 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
         isStreaming = false,
         isError = true,
       )
-      ConversationHistoryManager.recordTurnOutcome(conversationHistory, null, failed = true)
+      recordTurnOutcome(turn.turnId, null, failed = true)
       _uiState.update { it.copy(turnPhase = VoiceTurnPhase.IDLE, statusBanner = errText) }
       audioSession.abandonFocus()
       return
     }
-
-    phraseQueue.close()
-    ttsJob?.join()
 
     val finalReply = visibleReply.toString().trim()
     updateBubble(
@@ -511,7 +605,7 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
       reasoning = reasoningReply.toString(),
       isStreaming = false,
     )
-    ConversationHistoryManager.recordTurnOutcome(conversationHistory, finalReply, failed = failed)
+    recordTurnOutcome(turn.turnId, finalReply, failed = false)
     _uiState.update { it.copy(turnPhase = VoiceTurnPhase.IDLE, liveRms = 0f) }
     audioSession.abandonFocus()
   }
@@ -564,9 +658,9 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
 
   fun cancelActiveTurn(banner: String? = "Turn cancelled.") {
     pttRecorder.requestStop()
-    runtime.cancelTts()
-    audioPlayer.flushImmediate()
-    audioPlayer.stop()
+    val session = cancelTurnTtsSession()
+    audioPlayer.flushImmediate(session)
+    audioPlayer.stop(session)
     activeTurnJob?.cancel()
     activeTurnJob = null
     audioSession.abandonFocus()
@@ -581,7 +675,10 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
 
   fun clearConversation() {
     cancelActiveTurn(null)
-    conversationHistory.clear()
+    synchronized(historyLock) {
+      currentTurnId = 0L
+      conversationHistory.clear()
+    }
     _uiState.update { it.copy(messages = emptyList(), statusBanner = null) }
   }
 
@@ -610,26 +707,29 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
 
     activePreviewJob = viewModelScope.launch(Dispatchers.Default) {
       _uiState.update { it.copy(isPreviewSpeaking = true, statusBanner = null) }
+      val session = createPreviewTtsSession()
       try {
         val dir = modelManager.bundleDir(ModelBundleId.PHONON_TTS_4_5M_Q8)
         runtime.ensureTtsLoaded(dir.absolutePath, "q8", voiceName).getOrThrow()
-        val backend = audioPlayer.start(runtime.ttsSampleRate())
+        val backend = audioPlayer.start(runtime.ttsSampleRate(), session)
         _uiState.update { it.copy(audioBackend = backend) }
         runtime.synthesizeStream(
+          session = session,
           text = clean,
           voice = voiceName,
           callback = NativeAudioChunkCallback { bytes, _ ->
-            audioPlayer.writePcm16Le(bytes)
+            audioPlayer.writePcm16Le(bytes, session)
             true
           },
         ).getOrThrow()
-        audioPlayer.drain()
+        audioPlayer.drain(session)
       } catch (_: CancellationException) {
         // User stopped preview cleanly.
       } catch (e: Exception) {
         _uiState.update { it.copy(statusBanner = "Preview failed: ${e.message}") }
       } finally {
-        audioPlayer.stop()
+        audioPlayer.stop(session)
+        releasePreviewTtsSession(session)
         audioSession.abandonFocus()
         _uiState.update { it.copy(isPreviewSpeaking = false) }
       }
@@ -637,9 +737,9 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun cancelPreviewSpeech() {
-    runtime.cancelTts()
-    audioPlayer.flushImmediate()
-    audioPlayer.stop()
+    val session = cancelPreviewTtsSession()
+    audioPlayer.flushImmediate(session)
+    audioPlayer.stop(session)
     activePreviewJob?.cancel()
     activePreviewJob = null
     _uiState.update { it.copy(isPreviewSpeaking = false) }
