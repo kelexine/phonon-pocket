@@ -10,14 +10,13 @@ Phonon Pocket is a multi-module Android app backed by a pure-Rust speech workspa
 
 - **On-device speech engine (Rust + Oboe):** `ptts` 0.9.0 Phonon TTS (`Q8`/`F32`) and Moonshine Streaming Tiny STT (`Q8`/`F32`) kept resident in memory via `EngineRegistry` with `trim_memory` eviction tiers.
 - **Android System TTS Service:** exposes Phonon's 9 built-in English voices to TalkBack and other apps via `TextToSpeechService`.
-- **Hardened LLM provider routing:** internal allowlisted providers only — no arbitrary URL egress or redirects (`followRedirects(false)`):
+- **Hardened LLM provider routing:** internal allowlisted providers only — no arbitrary URL egress:
   - **OpenAI:** `https://api.openai.com/v1/chat/completions` (default: `gpt-6-luna`)
   - **Anthropic:** `https://api.anthropic.com/v1/messages` (default: `claude-sonnet-5-6`)
   - **Gemini:** `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions` (default: `gemini-4-hydrogen`)
   - **NVIDIA NIM:** `https://integrate.api.nvidia.com/v1/chat/completions` (default: `nvidia/nemotron-3-nano-30b-instruct`)
   - **Local (loopback only):** `127.0.0.1`, `localhost`, or `::1` — wildcard binds (`0.0.0.0`, `::`) and non-loopback hosts are rejected.
-- **Encrypted secret storage:** API keys and the Hugging Face token are encrypted with a non-exportable Android Keystore `AES-256-GCM` key into `filesDir/secrets/`, excluded from backups (`allowBackup="false"` + explicit `backup_rules.xml` / `data_extraction_rules.xml`), and never displayed again after saving (Change/Delete only).
-- **Network hardening:** `network_security_config.xml` disables cleartext HTTP globally and permits it only for `127.0.0.1` and `localhost`.
+- **Encrypted secret storage:** API keys and the Hugging Face token are encrypted with a non-exportable Android Keystore `AES-256-GCM` key into `filesDir/secrets/`.
 - **Real-device benchmark lab:** measures TTS/STT cold load time, TTFA, RTF, and peak RSS.
 
 ## Benchmarks
@@ -54,36 +53,7 @@ just cli      # Build only desktop phonon-tts release binary
 just test     # Run phonon-core and feature-llm tests
 ```
 
-GitHub Actions builds and tests on `main` (`.github/workflows/ci.yml`), and publishes tagged `v*` releases (`.github/workflows/release.yml`) with the signed `arm64-v8a` APK, `arm64-v8a` JNI tarball, `x86_64` and `aarch64` Linux CLI tarballs, and `SHA256SUMS.txt`. Release builds fail if any of the required repo secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) are missing.
-
-### 1. Build the native JNI library (`arm64-v8a`)
-
-```bash
-cd rust
-cargo ndk -t arm64-v8a --platform 30 \
-  -o ../core-native/src/main/jniLibs \
-  build --profile release-mobile --package phonon-ffi
-```
-
-### 2. Build the release APK
-
-Signing is configured with `org.lsposed.lsplugin.apksign` and falls back to the debug signature when release keystore properties are not provided:
-
-```bash
-./gradlew :app:assembleRelease
-```
-
-To sign with your release keystore, pass:
-
-```bash
-./gradlew :app:assembleRelease \
-  -PKEYSTORE_FILE=/path/to/keystore.jks \
-  -PKEYSTORE_PASSWORD=*** \
-  -PKEY_ALIAS=*** \
-  -PKEY_PASSWORD=***
-```
-
-The APK is written to `app/build/outputs/apk/release/app-release.apk`.
+GitHub Actions builds and tests on `main` (`.github/workflows/ci.yml`), and publishes tagged `v*` releases (`.github/workflows/release.yml`) with the signed `arm64-v8a` APK, `arm64-v8a` JNI tarball, `x86_64` and `aarch64` Linux CLI tarballs, and `SHA256SUMS.txt`.
 
 ## Usage
 
