@@ -58,6 +58,9 @@ import dev.kelexine.ui.screens.SettingsLabScreen
 import dev.kelexine.ui.screens.TtsStudioScreen
 import dev.kelexine.ui.screens.VoiceChatScreen
 import dev.kelexine.ui.theme.PhononPocketTheme
+import dev.kelexine.update.UpdateDialogHost
+import dev.kelexine.update.UpdateSettingsCard
+import dev.kelexine.update.UpdateViewModel
 import dev.kelexine.viewmodel.PhononViewModel
 
 enum class PhononDestination(
@@ -74,6 +77,7 @@ enum class PhononDestination(
 
 class MainActivity : ComponentActivity() {
   private val viewModel: PhononViewModel by viewModels()
+  private val updateViewModel: UpdateViewModel by viewModels()
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -86,7 +90,9 @@ class MainActivity : ComponentActivity() {
             ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.RECORD_AUDIO)
           },
           onOpenAndroidTtsSettings = { openSystemTtsSettings() },
+          updateViewModel = updateViewModel,
         )
+        UpdateDialogHost(updateViewModel)
       }
     }
   }
@@ -104,6 +110,7 @@ fun PhononPocketApp(
   viewModel: PhononViewModel,
   shouldShowMicRationale: () -> Boolean,
   onOpenAndroidTtsSettings: () -> Unit,
+  updateViewModel: UpdateViewModel,
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   var currentDestination by rememberSaveable { mutableStateOf(PhononDestination.VOICE_CHAT) }
@@ -250,6 +257,7 @@ fun PhononPocketApp(
               onSaveApiKey = { provider, key -> viewModel.saveProviderApiKey(provider, key) },
               onDeleteApiKey = { provider -> viewModel.deleteProviderApiKey(provider) },
               onRunBenchmark = { viewModel.runOnDeviceBenchmark(it) },
+              updateSection = { UpdateSettingsCard(updateViewModel) },
             )
           }
         }

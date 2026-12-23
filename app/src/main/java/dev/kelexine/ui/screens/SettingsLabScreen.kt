@@ -71,6 +71,7 @@ fun SettingsLabScreen(
   onDeleteApiKey: (LlmProviderType) -> Unit,
   onRunBenchmark: (String) -> Unit,
   modifier: Modifier = Modifier,
+  updateSection: @Composable () -> Unit = {},
 ) {
   val currentCfg = state.settings.llmConfig
   var selectedProvider by remember(currentCfg.providerType) { mutableStateOf(currentCfg.providerType) }
@@ -111,6 +112,8 @@ fun SettingsLabScreen(
       .widthIn(max = 720.dp)
       .testTag("settings_lab_list"),
   ) {
+    item { updateSection() }
+
     item {
       Text(
         text = "Lab & Configuration",
