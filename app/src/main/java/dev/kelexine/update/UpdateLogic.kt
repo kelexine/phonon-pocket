@@ -21,7 +21,6 @@ data class AppVersion(val major: Int, val minor: Int, val patch: Int) : Comparab
 object UpdateLogic {
   const val REPOSITORY = "kelexine/phonon-pocket"
   const val CHECKSUMS_ASSET = "SHA256SUMS.txt"
-  const val CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000
   private const val DOWNLOAD_PREFIX = "https://github.com/$REPOSITORY/releases/download/"
   private val HEX_64 = Regex("^[0-9a-fA-F]{64}$")
 
@@ -42,8 +41,4 @@ object UpdateLogic {
       .firstOrNull { it.size == 2 && it[1].removePrefix("*") == fileName && HEX_64.matches(it[0]) }
       ?.get(0)
       ?.lowercase()
-
-  /** True when a check is due. A clock that moved backwards also counts as due. */
-  fun isCheckDue(lastCheckMs: Long, nowMs: Long): Boolean =
-    nowMs < lastCheckMs || nowMs - lastCheckMs >= CHECK_INTERVAL_MS
 }

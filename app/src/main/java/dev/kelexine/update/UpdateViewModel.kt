@@ -35,6 +35,8 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
   private val preferences = context.getSharedPreferences("app_updates", Context.MODE_PRIVATE)
   private val repository = UpdateRepository(File(context.cacheDir, "updates"))
   private var job: Job? = null
+  private var launchJob: Job? = null
+  private var launchCheckRequested = false
 
   private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
   val state: StateFlow<UpdateState> = _state.asStateFlow()
@@ -47,21 +49,32 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
   fun setAutoCheck(enabled: Boolean) {
     preferences.edit().putBoolean(KEY_AUTO, enabled).apply()
     _autoCheck.value = enabled
+    if (!enabled) launchJob?.cancel()
   }
 
-  /** At most one quiet check per day. Debug builds are signed differently, so they are skipped. */
+  /**
+   * One quiet check per app opening, made as soon as there is a validated connection.
+   * Debug builds are signed differently, so they are skipped.
+   */
   fun checkOnLaunch() {
-    val due = UpdateLogic.isCheckDue(preferences.getLong(KEY_LAST_CHECK, 0L), System.currentTimeMillis())
-    if (!BuildConfig.DEBUG && _autoCheck.value && due) check(userInitiated = false)
+    if (launchCheckRequested) return
+    launchCheckRequested = true
+    if (BuildConfig.DEBUG || !_autoCheck.value) return
+    launchJob = viewModelScope.launch {
+      runOnceWhenOnline(internetAvailability(context)) {
+        // Never replace a result or download the user already started.
+        if (_state.value == UpdateState.Idle) check(userInitiated = false)
+      }
+    }
   }
 
   fun check(userInitiated: Boolean = true) {
     if (job?.isActive == true) return
+    if (userInitiated) launchJob?.cancel()
     job = viewModelScope.launch {
       if (userInitiated) _state.value = UpdateState.Checking
       try {
         val release = repository.latestRelease()
-        preferences.edit().putLong(KEY_LAST_CHECK, System.currentTimeMillis()).apply()
         _state.value = when {
           release != null && UpdateLogic.isNewer(release.tag, installedVersion) ->
             UpdateState.Available(release)
@@ -117,6 +130,5 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
 
   private companion object {
     const val KEY_AUTO = "auto_check"
-    const val KEY_LAST_CHECK = "last_check_ms"
   }
 }

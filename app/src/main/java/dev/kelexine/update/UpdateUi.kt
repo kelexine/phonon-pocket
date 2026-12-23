@@ -90,7 +90,7 @@ fun UpdateSettingsCard(viewModel: UpdateViewModel) {
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Text("Check daily (contacts GitHub)")
+        Text("Check when app opens (contacts GitHub)")
         Switch(checked = autoCheck, onCheckedChange = viewModel::setAutoCheck)
       }
       Button(onClick = { viewModel.check() }, enabled = state !is UpdateState.Checking) {

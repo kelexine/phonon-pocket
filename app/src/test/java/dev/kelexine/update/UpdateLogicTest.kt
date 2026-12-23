@@ -34,12 +34,4 @@ class UpdateLogicTest {
     assertFalse(UpdateLogic.isTrustedAssetUrl("$base/../../../evil/a.apk"))
     assertFalse(UpdateLogic.isTrustedAssetUrl("https://example.com/a.apk"))
   }
-
-  @Test
-  fun checksOncePerDayAndAfterClockRollback() {
-    val day = UpdateLogic.CHECK_INTERVAL_MS
-    assertFalse(UpdateLogic.isCheckDue(lastCheckMs = day, nowMs = day + 1))
-    assertTrue(UpdateLogic.isCheckDue(lastCheckMs = day, nowMs = 2 * day))
-    assertTrue(UpdateLogic.isCheckDue(lastCheckMs = day, nowMs = 0))
-  }
 }
