@@ -60,8 +60,7 @@ impl EngineRegistry {
             quant,
             default_voice: default_voice
                 .filter(|v| !v.trim().is_empty())
-                .map(ToOwned::to_owned)
-                .or_else(|| Some("Tilly".to_string())),
+                .map(ToOwned::to_owned),
             ..EngineConfig::default()
         };
         let engine = TtsEngine::load(&cfg).map_err(|e| e.to_string())?;

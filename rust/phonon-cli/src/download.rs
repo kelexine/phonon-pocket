@@ -126,7 +126,7 @@ fn download_single_file(
             )));
         }
         StatusCode::NOT_FOUND => {
-            return Err(Error::InvalidArgument(format!(
+            return Err(Error::NotFound(format!(
                 "file '{filename}' not found in '{repo_id}' (HTTP 404)"
             )));
         }
@@ -148,10 +148,38 @@ fn download_single_file(
     Ok(())
 }
 
-/// Download the TTS model (`gradium/phonon-4.5m-en-9voices`) into `dest_dir`.
+/// Choose a destination directory for TTS weights so different models do not share the same folder.
+///
+/// When `requested_dir` is the default (`weights`) and `repo_id` is not [`DEFAULT_TTS_REPO`],
+/// this places weights under `weights/<repo-name>`. Custom directories are used as given.
+#[must_use]
+pub fn resolve_tts_download_dir(requested_dir: &Path, repo_id: &str) -> PathBuf {
+    let is_default_dir = requested_dir == Path::new(phonon_core::config::DEFAULT_WEIGHTS_DIR);
+    if is_default_dir && repo_id != DEFAULT_TTS_REPO {
+        let slug = repo_id.rsplit('/').next().unwrap_or(repo_id);
+        return requested_dir.join(slug);
+    }
+    requested_dir.to_path_buf()
+}
+
+/// Download a TTS model (e.g. `gradium/phonon-4.5m-en-9voices`, `phonon-13.3m-en`, or `phonon-31m-en`) into `dest_dir`.
 pub fn download_tts(repo_id: &str, dest_dir: &Path, force: bool) -> Result<Vec<PathBuf>> {
     let token = resolve_hf_token();
-    download_repo_files(repo_id, TTS_FILES, dest_dir, force, token.as_deref())
+    let mut downloaded =
+        download_repo_files(repo_id, TTS_FILES, dest_dir, force, token.as_deref())?;
+    // Open-voice models (e.g. phonon-13.3m-en, phonon-31m-en) ship a standalone default voice.
+    match download_repo_files(
+        repo_id,
+        &["default-voice.safetensors"],
+        dest_dir,
+        force,
+        token.as_deref(),
+    ) {
+        Ok(mut extra) => downloaded.append(&mut extra),
+        Err(Error::NotFound(_)) => {}
+        Err(err) => return Err(err),
+    }
+    Ok(downloaded)
 }
 
 /// Download the STT model (Q8 GGUF by default, or upstream safetensors) into `dest_dir`.
@@ -168,4 +196,38 @@ pub fn download_stt(
         STT_Q8_FILES
     };
     download_repo_files(repo_id, files, dest_dir, force, token.as_deref())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_tts_download_dir_isolates_non_default_models() {
+        let default_dir = Path::new(phonon_core::config::DEFAULT_WEIGHTS_DIR);
+        assert_eq!(
+            resolve_tts_download_dir(default_dir, DEFAULT_TTS_REPO),
+            PathBuf::from("weights")
+        );
+        assert_eq!(
+            resolve_tts_download_dir(default_dir, "gradium/phonon-31m-en"),
+            PathBuf::from("weights/phonon-31m-en")
+        );
+        assert_eq!(
+            resolve_tts_download_dir(Path::new("custom-dir"), "gradium/phonon-31m-en"),
+            PathBuf::from("custom-dir")
+        );
+    }
+
+    #[test]
+    fn optional_download_ignores_only_not_found_variant() {
+        assert!(matches!(
+            Error::NotFound("missing".into()),
+            Error::NotFound(_)
+        ));
+        assert!(!matches!(
+            Error::InvalidArgument("HTTP 404".into()),
+            Error::NotFound(_)
+        ));
+    }
 }

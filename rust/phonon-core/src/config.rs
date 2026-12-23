@@ -79,7 +79,7 @@ impl Default for EngineConfig {
             quant: QuantMode::Q8,
             lang: Lang::En,
             device: DeviceKind::Cpu,
-            default_voice: Some(DEFAULT_VOICE.to_string()),
+            default_voice: None,
         }
     }
 }
@@ -133,5 +133,10 @@ mod tests {
         assert_eq!("q8".parse::<QuantMode>(), Ok(QuantMode::Q8));
         assert_eq!("F32".parse::<QuantMode>(), Ok(QuantMode::F32));
         assert!("invalid".parse::<QuantMode>().is_err());
+    }
+
+    #[test]
+    fn default_config_leaves_voice_unset() {
+        assert!(EngineConfig::default().default_voice.is_none());
     }
 }

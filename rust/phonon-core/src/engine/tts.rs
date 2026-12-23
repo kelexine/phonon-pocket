@@ -7,9 +7,7 @@ use std::sync::Arc;
 use ptts::checkpoint::{Checkpoint, ResolveOptions};
 use ptts::synth::{SpeechOptions, SpeechStream, Synth};
 
-use crate::config::{
-    BUILTIN_VOICES, EngineConfig, builtin_voice_names, is_builtin_voice, resolve_voice_name,
-};
+use crate::config::{BUILTIN_VOICES, EngineConfig, resolve_voice_name};
 use crate::engine::pronounce::rewrite_for_speech;
 use crate::error::{Error, Result};
 
@@ -65,6 +63,7 @@ impl SynthesisRequest {
 pub struct TtsEngine {
     synth: Arc<Synth>,
     sample_rate: u32,
+    model_id: String,
 }
 
 impl TtsEngine {
@@ -78,28 +77,38 @@ impl TtsEngine {
         let checkpoint = Checkpoint::locate(&source, options)?;
 
         let mut builder = checkpoint.builder(config.lang).device(config.device);
-        if let Some(voice) = &config.default_voice {
-            if !is_builtin_voice(voice) {
-                return Err(Error::InvalidArgument(format!(
-                    "unknown voice '{voice}'; available voices: {}",
-                    builtin_voice_names()
-                )));
+        let closed_voices = checkpoint.config.closed_voices();
+        if !closed_voices {
+            for (name, path) in &checkpoint.voices {
+                builder = builder.add_voice(name, path);
             }
+        }
+
+        if let Some(voice) = &config.default_voice {
             builder = builder.voice(resolve_voice_name(voice));
+        } else if closed_voices {
+            builder = builder.voice(resolve_voice_name(crate::config::DEFAULT_VOICE));
         }
 
         let mut synth = builder.build()?;
-        checkpoint.register_voices(&mut synth);
         register_builtin_aliases(&mut synth);
 
+        let model_id = infer_model_id(&config.model_source);
         let sample_rate = synth.sample_rate();
         Ok(Self {
             synth: Arc::new(synth),
             sample_rate,
+            model_id,
         })
     }
 
-    /// Output sample rate in Hz (24,000 Hz for `phonon-4.5m-en-9voices`).
+    /// Loaded model identifier derived from `model_source`.
+    #[must_use]
+    pub fn model_id(&self) -> &str {
+        &self.model_id
+    }
+
+    /// Output sample rate in Hz (24,000 Hz for Phonon English checkpoints).
     #[must_use]
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate
@@ -141,6 +150,23 @@ fn validate_text(text: &str) -> Result<()> {
 #[must_use]
 pub fn has_speakable_content(text: &str) -> bool {
     text.chars().any(char::is_alphanumeric)
+}
+
+fn infer_model_id(model_source: &std::path::Path) -> String {
+    let raw = model_source.to_string_lossy();
+    if let Some(stripped) = raw.strip_prefix("hf://") {
+        let repo = stripped.split('@').next().unwrap_or(stripped);
+        return repo.rsplit('/').next().unwrap_or(repo).to_string();
+    }
+    if model_source == std::path::Path::new(crate::config::DEFAULT_WEIGHTS_DIR) {
+        return "phonon-4.5m-en-9voices".to_string();
+    }
+    model_source
+        .file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("phonon")
+        .to_string()
 }
 
 fn register_builtin_aliases(synth: &mut Synth) {
