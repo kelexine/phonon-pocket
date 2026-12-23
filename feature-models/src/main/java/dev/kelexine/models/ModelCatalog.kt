@@ -4,9 +4,11 @@
 package dev.kelexine.models
 
 /** Identifier for downloadable speech model bundles in Phonon Pocket. */
-enum class ModelBundleId(val dirName: String) {
-  PHONON_TTS_4_5M_Q8("phonon-4.5m-en-9voices"),
-  MOONSHINE_STT_TINY_Q8("moonshine-streaming-tiny"),
+enum class ModelBundleId(val dirName: String, val isTts: Boolean = false) {
+  PHONON_TTS_4_5M_Q8("phonon-4.5m-en-9voices", isTts = true),
+  PHONON_TTS_13_3M_Q8("phonon-13.3m-en", isTts = true),
+  PHONON_TTS_31M_Q8("phonon-31m-en", isTts = true),
+  MOONSHINE_STT_TINY_Q8("moonshine-streaming-tiny", isTts = false),
 }
 
 /** One file within a Hugging Face model repository. */
@@ -62,6 +64,46 @@ object ModelCatalog {
     ),
   )
 
+  val phononTts13M = ModelBundleSpec(
+    id = ModelBundleId.PHONON_TTS_13_3M_Q8,
+    displayName = "Phonon 13.3M EN (Q8)",
+    repoId = "gradium/phonon-13.3m-en",
+    role = "On-Device TTS (24 kHz, drifting flow, default voice)",
+    approxSizeBytes = 23L * 1024L * 1024L,
+    requiresHfToken = true,
+    licenseName = "CC BY-NC 4.0",
+    licenseUrl = "https://creativecommons.org/licenses/by-nc/4.0/",
+    attributionNotice = "Weights and tokenizer by Gradium AI (gradium/phonon-13.3m-en), licensed under CC BY-NC 4.0 (Non-Commercial use only).",
+    nonCommercialOnly = true,
+    files = listOf(
+      ModelFileSpec("config.json", expectedMinBytes = 64L, isJsonConfig = true),
+      ModelFileSpec("model.q8.gguf", expectedMinBytes = 10_000_000L, isGgufWeights = true),
+      ModelFileSpec("default-voice.safetensors", expectedMinBytes = 1_024L),
+      ModelFileSpec("tokenizer.json", expectedMinBytes = 512L, isJsonConfig = true),
+      ModelFileSpec("tokenizer.model", expectedMinBytes = 512L),
+    ),
+  )
+
+  val phononTts31M = ModelBundleSpec(
+    id = ModelBundleId.PHONON_TTS_31M_Q8,
+    displayName = "Phonon 31M EN (Q8, Apache 2.0)",
+    repoId = "gradium/phonon-31m-en",
+    role = "On-Device TTS (24 kHz, highest quality, no token needed)",
+    approxSizeBytes = 66L * 1024L * 1024L,
+    requiresHfToken = false,
+    licenseName = "Apache 2.0",
+    licenseUrl = "https://www.apache.org/licenses/LICENSE-2.0",
+    attributionNotice = "Weights and tokenizer by Gradium AI (gradium/phonon-31m-en), licensed under Apache 2.0.",
+    nonCommercialOnly = false,
+    files = listOf(
+      ModelFileSpec("config.json", expectedMinBytes = 64L, isJsonConfig = true),
+      ModelFileSpec("model.q8.gguf", expectedMinBytes = 30_000_000L, isGgufWeights = true),
+      ModelFileSpec("default-voice.safetensors", expectedMinBytes = 1_024L),
+      ModelFileSpec("tokenizer.json", expectedMinBytes = 512L, isJsonConfig = true),
+      ModelFileSpec("tokenizer.model", expectedMinBytes = 512L),
+    ),
+  )
+
   val moonshineStt = ModelBundleSpec(
     id = ModelBundleId.MOONSHINE_STT_TINY_Q8,
     displayName = "Moonshine Streaming Tiny (Q8_0)",
@@ -85,7 +127,9 @@ object ModelCatalog {
     ),
   )
 
-  val allBundles: List<ModelBundleSpec> = listOf(phononTts, moonshineStt)
+  val ttsBundles: List<ModelBundleSpec> = listOf(phononTts, phononTts13M, phononTts31M)
+
+  val allBundles: List<ModelBundleSpec> = listOf(phononTts, phononTts13M, phononTts31M, moonshineStt)
 
   fun findById(id: ModelBundleId): ModelBundleSpec =
     allBundles.first { it.id == id }
@@ -98,6 +142,20 @@ object ModelCatalog {
       license = "CC BY-NC 4.0 (Non-Commercial)",
       url = "https://huggingface.co/gradium/phonon-4.5m-en-9voices",
       notes = "Non-commercial attribution required. Phonon Pocket is strictly non-commercial.",
+    ),
+    LicenseAttribution(
+      component = "Phonon 13.3M EN Weights",
+      author = "Gradium AI",
+      license = "CC BY-NC 4.0 (Non-Commercial)",
+      url = "https://huggingface.co/gradium/phonon-13.3m-en",
+      notes = "Optional gated TTS upgrade using drifting flow and default voice embedding.",
+    ),
+    LicenseAttribution(
+      component = "Phonon 31M EN Weights",
+      author = "Gradium AI",
+      license = "Apache-2.0",
+      url = "https://huggingface.co/gradium/phonon-31m-en",
+      notes = "Optional ungated high-quality English TTS model with default voice embedding.",
     ),
     LicenseAttribution(
       component = "Moonshine Streaming Tiny & Q8_0 GGUF",

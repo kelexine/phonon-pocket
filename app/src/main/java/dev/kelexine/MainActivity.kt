@@ -241,6 +241,7 @@ fun PhononPocketApp(
               onDeleteHfToken = { viewModel.deleteHfToken() },
               onPreloadTts = { viewModel.preloadTts() },
               onPreloadStt = { viewModel.preloadStt() },
+              onSelectTtsModel = { viewModel.selectActiveTtsModel(it) },
             )
 
             PhononDestination.SETTINGS -> SettingsLabScreen(

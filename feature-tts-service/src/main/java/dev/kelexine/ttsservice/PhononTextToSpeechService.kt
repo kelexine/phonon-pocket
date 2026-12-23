@@ -24,10 +24,11 @@ import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Shared preferences bridge for default system TTS voice selection. */
+/** Shared preferences bridge for default system TTS voice and active model selection. */
 object TtsServicePreferences {
   private const val PREFS_NAME = "phonon_tts_service_prefs"
   private const val KEY_DEFAULT_VOICE = "default_voice"
+  private const val KEY_ACTIVE_TTS_MODEL = "active_tts_model"
 
   fun getDefaultVoice(context: Context): String {
     val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -41,14 +42,31 @@ object TtsServicePreferences {
       .apply()
   }
 
+  fun getActiveTtsModelId(context: Context): ModelBundleId {
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    val saved = prefs.getString(KEY_ACTIVE_TTS_MODEL, null)
+    return ModelBundleId.entries.firstOrNull { it.isTts && it.name == saved }
+      ?: ModelBundleId.PHONON_TTS_4_5M_Q8
+  }
+
+  fun setActiveTtsModelId(context: Context, id: ModelBundleId) {
+    require(id.isTts) { "Model bundle $id is not a TTS model" }
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      .edit()
+      .putString(KEY_ACTIVE_TTS_MODEL, id.name)
+      .apply()
+  }
+
+  fun activeTtsSpec(context: Context) = ModelCatalog.findById(getActiveTtsModelId(context))
+
   fun modelsRootDir(context: Context): File = File(context.filesDir, "models")
 
   fun ttsModelDir(context: Context): File =
-    File(modelsRootDir(context), ModelBundleId.PHONON_TTS_4_5M_Q8.dirName)
+    File(modelsRootDir(context), getActiveTtsModelId(context).dirName)
 }
 
 /**
- * Android System Text-to-Speech Service powered by on-device Phonon 4.5M EN (9 voices).
+ * Android System Text-to-Speech Service powered by on-device Phonon TTS (4.5M / 13.3M / 31M).
  *
  * Keeps weights resident in memory across utterances (~1.7 s cold load paid once) and
  * streams 24 kHz 16-bit mono PCM chunks immediately into Android's [SynthesisCallback].
@@ -98,7 +116,8 @@ class PhononTextToSpeechService : TextToSpeechService() {
     if (!isEnglish) return TextToSpeech.LANG_NOT_SUPPORTED
 
     val dir = TtsServicePreferences.ttsModelDir(this)
-    val check = ModelIntegrityValidator.validateBundle(ModelCatalog.phononTts, dir, runtime)
+    val spec = TtsServicePreferences.activeTtsSpec(this)
+    val check = ModelIntegrityValidator.validateBundle(spec, dir, runtime)
     if (check !is ModelIntegrityResult.Valid) {
       return TextToSpeech.LANG_MISSING_DATA
     }
@@ -116,20 +135,36 @@ class PhononTextToSpeechService : TextToSpeechService() {
     if (availability < TextToSpeech.LANG_AVAILABLE) return availability
 
     val dir = TtsServicePreferences.ttsModelDir(this)
+    val modelId = TtsServicePreferences.getActiveTtsModelId(this)
+    val defaultVoice = if (modelId == ModelBundleId.PHONON_TTS_4_5M_Q8) activeVoiceName else "default"
     val loadRes = runBlocking {
-      runtime.ensureTtsLoaded(dir.absolutePath, "q8", activeVoiceName)
+      runtime.ensureTtsLoaded(dir.absolutePath, "q8", defaultVoice)
     }
     return if (loadRes.isSuccess) availability else TextToSpeech.LANG_MISSING_DATA
   }
 
   override fun onGetVoices(): List<Voice> {
     val dir = TtsServicePreferences.ttsModelDir(this)
+    val spec = TtsServicePreferences.activeTtsSpec(this)
     val installed = ModelIntegrityValidator.validateBundle(
-      ModelCatalog.phononTts,
+      spec,
       dir,
       runtime,
     ) is ModelIntegrityResult.Valid
     val features = if (installed) emptySet() else setOf(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+
+    if (spec.id != ModelBundleId.PHONON_TTS_4_5M_Q8) {
+      return listOf(
+        Voice(
+          voiceIdForName("default"),
+          Locale.US,
+          Voice.QUALITY_HIGH,
+          Voice.LATENCY_LOW,
+          false,
+          features,
+        ),
+      )
+    }
 
     return runtime.builtinVoices().map { profile ->
       Voice(
@@ -145,12 +180,25 @@ class PhononTextToSpeechService : TextToSpeechService() {
 
   override fun onIsValidVoiceName(voiceName: String?): Int {
     val candidate = voiceNameFromId(voiceName) ?: return TextToSpeech.ERROR
+    val modelId = TtsServicePreferences.getActiveTtsModelId(this)
+    if (modelId != ModelBundleId.PHONON_TTS_4_5M_Q8) {
+      return if (candidate.equals("default", ignoreCase = true)) TextToSpeech.SUCCESS else TextToSpeech.ERROR
+    }
     val matched = runtime.builtinVoices().any { it.name.equals(candidate, ignoreCase = true) }
     return if (matched) TextToSpeech.SUCCESS else TextToSpeech.ERROR
   }
 
   override fun onLoadVoice(voiceName: String?): Int {
     val candidate = voiceNameFromId(voiceName) ?: return TextToSpeech.ERROR
+    val modelId = TtsServicePreferences.getActiveTtsModelId(this)
+    if (modelId != ModelBundleId.PHONON_TTS_4_5M_Q8) {
+      return if (candidate.equals("default", ignoreCase = true)) {
+        activeVoiceName = "default"
+        TextToSpeech.SUCCESS
+      } else {
+        TextToSpeech.ERROR
+      }
+    }
     val matched = runtime.builtinVoices().firstOrNull { it.name.equals(candidate, ignoreCase = true) }
       ?: return TextToSpeech.ERROR
     activeVoiceName = matched.name
@@ -159,6 +207,10 @@ class PhononTextToSpeechService : TextToSpeechService() {
   }
 
   override fun onGetDefaultVoiceNameFor(lang: String?, country: String?, variant: String?): String {
+    val modelId = TtsServicePreferences.getActiveTtsModelId(this)
+    if (modelId != ModelBundleId.PHONON_TTS_4_5M_Q8) {
+      return voiceIdForName("default")
+    }
     val current = TtsServicePreferences.getDefaultVoice(this)
     return voiceIdForName(current)
   }
@@ -178,9 +230,14 @@ class PhononTextToSpeechService : TextToSpeechService() {
     activeSynthesis = active
     try {
       val text = request.charSequenceText?.toString().orEmpty().trim()
-      val requestedVoice = voiceNameFromId(request.voiceName)
-        ?.takeIf { candidate -> runtime.builtinVoices().any { it.name.equals(candidate, ignoreCase = true) } }
-        ?: TtsServicePreferences.getDefaultVoice(this)
+      val modelId = TtsServicePreferences.getActiveTtsModelId(this)
+      val requestedVoice = if (modelId != ModelBundleId.PHONON_TTS_4_5M_Q8) {
+        "default"
+      } else {
+        voiceNameFromId(request.voiceName)
+          ?.takeIf { candidate -> runtime.builtinVoices().any { it.name.equals(candidate, ignoreCase = true) } }
+          ?: TtsServicePreferences.getDefaultVoice(this)
+      }
 
       // Handle empty / punctuation-only inputs cleanly without failing the caller.
       if (text.isEmpty() || text.none { it.isLetterOrDigit() }) {

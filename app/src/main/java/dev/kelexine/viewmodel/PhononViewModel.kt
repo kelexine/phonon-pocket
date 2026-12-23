@@ -77,6 +77,7 @@ data class PhononUiState(
   val voices: List<VoiceProfile> = emptyList(),
   val ttsEngineState: EngineLoadState = EngineLoadState.Unloaded,
   val sttEngineState: EngineLoadState = EngineLoadState.Unloaded,
+  val activeTtsModelId: ModelBundleId = ModelBundleId.PHONON_TTS_4_5M_Q8,
   val modelStatuses: Map<ModelBundleId, ModelStatus> = emptyMap(),
   val storageQuota: StorageQuotaReport = StorageQuotaReport(0L, 0L, true),
   val micPermissionGranted: Boolean = false,
@@ -120,6 +121,7 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
 
   private val _uiState = MutableStateFlow(
     PhononUiState(
+      activeTtsModelId = TtsServicePreferences.getActiveTtsModelId(appContext),
       voices = runtime.builtinVoices(),
       micPermissionGranted = hasMicPermission(),
       isNativeAvailable = runtime.isNativeAvailable,
@@ -221,6 +223,31 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
+  private fun activeTtsId(): ModelBundleId = _uiState.value.activeTtsModelId
+
+  private fun effectiveVoiceFor(modelId: ModelBundleId, requestedVoice: String): String =
+    if (modelId == ModelBundleId.PHONON_TTS_4_5M_Q8) requestedVoice else "default"
+
+  fun selectActiveTtsModel(id: ModelBundleId) {
+    if (!id.isTts || id == _uiState.value.activeTtsModelId) return
+    cancelActiveTurn(null)
+    cancelPreviewSpeech()
+    runtime.unloadTts()
+    TtsServicePreferences.setActiveTtsModelId(appContext, id)
+    _uiState.update {
+      it.copy(
+        activeTtsModelId = id,
+        statusBanner = "Active TTS model switched to ${ModelCatalog.findById(id).displayName}.",
+      )
+    }
+    if (_uiState.value.settings.keepEnginesHotInRam &&
+      runtime.isNativeAvailable &&
+      _uiState.value.modelStatuses[id] is ModelStatus.Installed
+    ) {
+      preloadTts()
+    }
+  }
+
   fun refreshModelsAndStorage() {
     viewModelScope.launch {
       val map = modelManager.refreshAll()
@@ -234,7 +261,8 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
 
       // Auto-warm installed engines if keepEnginesHotInRam is enabled (~1.7 s paid once).
       if (_uiState.value.settings.keepEnginesHotInRam && runtime.isNativeAvailable) {
-        if (map[ModelBundleId.PHONON_TTS_4_5M_Q8] is ModelStatus.Installed &&
+        val ttsId = activeTtsId()
+        if (map[ttsId] is ModelStatus.Installed &&
           runtime.ttsState.value !is EngineLoadState.Ready
         ) {
           preloadTts()
@@ -252,8 +280,10 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
 
   fun preloadTts() {
     viewModelScope.launch {
-      val dir = modelManager.bundleDir(ModelBundleId.PHONON_TTS_4_5M_Q8)
-      val res = runtime.ensureTtsLoaded(dir.absolutePath, "q8", _uiState.value.settings.selectedVoice)
+      val ttsId = activeTtsId()
+      val dir = modelManager.bundleDir(ttsId)
+      val voice = effectiveVoiceFor(ttsId, _uiState.value.settings.selectedVoice)
+      val res = runtime.ensureTtsLoaded(dir.absolutePath, "q8", voice)
       res.onFailure { err ->
         _uiState.update { it.copy(statusBanner = "TTS load failed: ${err.message}") }
       }
@@ -492,10 +522,12 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
 
     try {
       // Prepare TTS if installed so sentences stream out over Oboe as soon as phrases complete.
-      val ttsInstalled = _uiState.value.modelStatuses[ModelBundleId.PHONON_TTS_4_5M_Q8] is ModelStatus.Installed
+      val ttsId = activeTtsId()
+      val effectiveVoice = effectiveVoiceFor(ttsId, selectedVoice)
+      val ttsInstalled = _uiState.value.modelStatuses[ttsId] is ModelStatus.Installed
       val ttsReady = if (ttsInstalled) {
-        val dir = modelManager.bundleDir(ModelBundleId.PHONON_TTS_4_5M_Q8)
-        runtime.ensureTtsLoaded(dir.absolutePath, "q8", selectedVoice).isSuccess
+        val dir = modelManager.bundleDir(ttsId)
+        runtime.ensureTtsLoaded(dir.absolutePath, "q8", effectiveVoice).isSuccess
       } else {
         false
       }
@@ -513,7 +545,7 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
               val synth = runtime.synthesizeStream(
                 session = session,
                 text = phrase,
-                voice = selectedVoice,
+                voice = effectiveVoice,
                 callback = NativeAudioChunkCallback { bytes, _ ->
                   audioPlayer.writePcm16Le(bytes, session)
                   true
@@ -697,7 +729,9 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
       _uiState.update { it.copy(statusBanner = "Enter speakable text with at least one letter or digit.") }
       return
     }
-    if (_uiState.value.modelStatuses[ModelBundleId.PHONON_TTS_4_5M_Q8] !is ModelStatus.Installed) {
+    val ttsId = activeTtsId()
+    val effectiveVoice = effectiveVoiceFor(ttsId, voiceName)
+    if (_uiState.value.modelStatuses[ttsId] !is ModelStatus.Installed) {
       _uiState.update { it.copy(statusBanner = "Download Phonon TTS weights in the Models tab first.") }
       return
     }
@@ -709,14 +743,14 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
       _uiState.update { it.copy(isPreviewSpeaking = true, statusBanner = null) }
       val session = createPreviewTtsSession()
       try {
-        val dir = modelManager.bundleDir(ModelBundleId.PHONON_TTS_4_5M_Q8)
-        runtime.ensureTtsLoaded(dir.absolutePath, "q8", voiceName).getOrThrow()
+        val dir = modelManager.bundleDir(ttsId)
+        runtime.ensureTtsLoaded(dir.absolutePath, "q8", effectiveVoice).getOrThrow()
         val backend = audioPlayer.start(runtime.ttsSampleRate(), session)
         _uiState.update { it.copy(audioBackend = backend) }
         runtime.synthesizeStream(
           session = session,
           text = clean,
-          voice = voiceName,
+          voice = effectiveVoice,
           callback = NativeAudioChunkCallback { bytes, _ ->
             audioPlayer.writePcm16Le(bytes, session)
             true
@@ -829,8 +863,9 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
     if (_uiState.value.isBenchmarkRunning) return
     viewModelScope.launch {
       _uiState.update { it.copy(isBenchmarkRunning = true, benchmarkMetrics = null) }
-      val ttsDir = if (_uiState.value.modelStatuses[ModelBundleId.PHONON_TTS_4_5M_Q8] is ModelStatus.Installed) {
-        modelManager.bundleDir(ModelBundleId.PHONON_TTS_4_5M_Q8).absolutePath
+      val ttsId = activeTtsId()
+      val ttsDir = if (_uiState.value.modelStatuses[ttsId] is ModelStatus.Installed) {
+        modelManager.bundleDir(ttsId).absolutePath
       } else {
         ""
       }
@@ -842,7 +877,8 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
       val metrics = if (ttsDir.isEmpty() && sttDir.isEmpty()) {
         BenchmarkMetrics(error = "Download at least one model (Phonon TTS or Moonshine STT) in the Models tab to run real on-device benchmarks.")
       } else {
-        runtime.runBenchmark(ttsDir, sttDir, _uiState.value.settings.selectedVoice, sampleText)
+        val voice = effectiveVoiceFor(ttsId, _uiState.value.settings.selectedVoice)
+        runtime.runBenchmark(ttsDir, sttDir, voice, sampleText)
       }
       _uiState.update { it.copy(isBenchmarkRunning = false, benchmarkMetrics = metrics) }
     }

@@ -79,6 +79,7 @@ fun ModelsScreen(
   onDeleteHfToken: () -> Unit,
   onPreloadTts: () -> Unit,
   onPreloadStt: () -> Unit,
+  onSelectTtsModel: (ModelBundleId) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   var tokenDraft by remember { mutableStateOf("") }
@@ -229,7 +230,7 @@ fun ModelsScreen(
             )
           }
           Text(
-            text = "Required for gated Phonon TTS weights (gradium/phonon-4.5m-en-9voices). Encrypted in Android Keystore inside the app sandbox; Moonshine STT requires no token.",
+            text = "Required for gated Phonon TTS weights (4.5M and 13.3M). Encrypted in Android Keystore inside the app sandbox; Phonon 31M EN (Apache 2.0) and Moonshine STT require no token.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -336,22 +337,28 @@ fun ModelsScreen(
     // Model Bundle Cards
     items(ModelCatalog.allBundles, key = { it.id.name }) { spec ->
       val status = state.modelStatuses[spec.id] ?: ModelStatus.NotInstalled
-      val engineState = when (spec.id) {
-        ModelBundleId.PHONON_TTS_4_5M_Q8 -> state.ttsEngineState
-        ModelBundleId.MOONSHINE_STT_TINY_Q8 -> state.sttEngineState
+      val isActiveTts = spec.id.isTts && spec.id == state.activeTtsModelId
+      val engineState = when {
+        spec.id == ModelBundleId.MOONSHINE_STT_TINY_Q8 -> state.sttEngineState
+        isActiveTts -> state.ttsEngineState
+        else -> EngineLoadState.Unloaded
       }
       ModelBundleCard(
         spec = spec,
         status = status,
         engineState = engineState,
+        isActiveTts = isActiveTts,
         onStartOrResume = { force -> onStartOrResume(spec.id, force) },
         onPause = { onPauseDownload(spec.id) },
         onPreload = {
-          when (spec.id) {
-            ModelBundleId.PHONON_TTS_4_5M_Q8 -> onPreloadTts()
-            ModelBundleId.MOONSHINE_STT_TINY_Q8 -> onPreloadStt()
+          if (spec.id == ModelBundleId.MOONSHINE_STT_TINY_Q8) {
+            onPreloadStt()
+          } else {
+            if (!isActiveTts) onSelectTtsModel(spec.id)
+            onPreloadTts()
           }
         },
+        onSelectActive = { onSelectTtsModel(spec.id) },
         onRequestDelete = { pendingDeleteSpec = spec },
       )
     }
@@ -363,9 +370,11 @@ private fun ModelBundleCard(
   spec: ModelBundleSpec,
   status: ModelStatus,
   engineState: EngineLoadState,
+  isActiveTts: Boolean,
   onStartOrResume: (forceRedownload: Boolean) -> Unit,
   onPause: () -> Unit,
   onPreload: () -> Unit,
+  onSelectActive: () -> Unit,
   onRequestDelete: () -> Unit,
 ) {
   Card(
@@ -563,16 +572,35 @@ private fun ModelBundleCard(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilledTonalButton(
-              onClick = onPreload,
-              enabled = engineState !is EngineLoadState.Loading,
-              modifier = Modifier
-                .weight(1f)
-                .testTag("preload_model_${spec.id.name.lowercase(Locale.US)}"),
-            ) {
-              Icon(Icons.Default.Memory, contentDescription = null, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.width(6.dp))
-              Text(if (engineState is EngineLoadState.Ready) "Hot in RAM" else "Preload to RAM")
+            if (spec.id.isTts && !isActiveTts) {
+              FilledTonalButton(
+                onClick = onSelectActive,
+                modifier = Modifier
+                  .weight(1f)
+                  .testTag("select_model_${spec.id.name.lowercase(Locale.US)}"),
+              ) {
+                Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Use This Model")
+              }
+            } else {
+              FilledTonalButton(
+                onClick = onPreload,
+                enabled = engineState !is EngineLoadState.Loading,
+                modifier = Modifier
+                  .weight(1f)
+                  .testTag("preload_model_${spec.id.name.lowercase(Locale.US)}"),
+              ) {
+                Icon(Icons.Default.Memory, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                  when {
+                    engineState is EngineLoadState.Ready -> if (isActiveTts) "Active · Hot" else "Hot in RAM"
+                    isActiveTts -> "Active · Preload"
+                    else -> "Preload to RAM"
+                  },
+                )
+              }
             }
             OutlinedButton(
               onClick = onRequestDelete,

@@ -7,7 +7,6 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
-import dev.kelexine.models.ModelCatalog
 import dev.kelexine.models.ModelIntegrityResult
 import dev.kelexine.models.ModelIntegrityValidator
 
@@ -17,7 +16,7 @@ class CheckVoiceDataActivity : Activity() {
 
     val dir = TtsServicePreferences.ttsModelDir(this)
     val installed = ModelIntegrityValidator.validateBundle(
-      ModelCatalog.phononTts,
+      TtsServicePreferences.activeTtsSpec(this),
       dir,
     ) is ModelIntegrityResult.Valid
 
