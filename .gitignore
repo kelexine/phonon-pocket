@@ -18,4 +18,4 @@ local.properties
 debug.keystore
 .android-preview/
 rust/target/
-
+core-native/src/main/jniLibs/
