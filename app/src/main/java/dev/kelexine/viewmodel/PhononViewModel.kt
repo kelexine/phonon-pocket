@@ -29,6 +29,7 @@ import dev.kelexine.models.ModelBundleId
 import dev.kelexine.models.ModelCatalog
 import dev.kelexine.models.ModelIntegrityValidator
 import dev.kelexine.models.ModelManager
+import dev.kelexine.models.ModelSelectionPolicy
 import dev.kelexine.models.ModelStatus
 import dev.kelexine.models.StorageQuotaReport
 import dev.kelexine.nativebridge.BenchmarkMetrics
@@ -240,6 +241,7 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
         statusBanner = "Active TTS model switched to ${ModelCatalog.findById(id).displayName}.",
       )
     }
+    refreshModelsAndStorage()
     if (_uiState.value.settings.keepEnginesHotInRam &&
       runtime.isNativeAvailable &&
       _uiState.value.modelStatuses[id] is ModelStatus.Installed
@@ -254,7 +256,7 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
       val quota = withContext(Dispatchers.IO) {
         ModelIntegrityValidator.checkStorage(
           TtsServicePreferences.modelsRootDir(appContext),
-          ModelCatalog.phononTts.approxSizeBytes + ModelCatalog.moonshineStt.approxSizeBytes,
+          ModelSelectionPolicy.pendingDownloadBytes(activeTtsId(), map),
         )
       }
       _uiState.update { it.copy(storageQuota = quota) }
@@ -802,10 +804,21 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
 
   fun deleteModel(id: ModelBundleId) {
     pauseDownload(id)
-    if (id == ModelBundleId.PHONON_TTS_4_5M_Q8) runtime.unloadTts()
-    if (id == ModelBundleId.MOONSHINE_STT_TINY_Q8) runtime.unloadStt()
+    val wasActiveTts = id == activeTtsId()
+    if (wasActiveTts) {
+      cancelActiveTurn(null)
+      cancelPreviewSpeech()
+      runtime.unloadTts()
+    }
+    if (id == ModelBundleId.MOONSHINE_STT_TINY_Q8) {
+      cancelActiveTurn(null)
+      runtime.unloadStt()
+    }
     viewModelScope.launch {
       modelManager.deleteBundle(id)
+      if (wasActiveTts) {
+        selectActiveTtsModel(ModelSelectionPolicy.fallbackTtsModel(id, modelManager.statuses.value))
+      }
       refreshModelsAndStorage()
     }
   }

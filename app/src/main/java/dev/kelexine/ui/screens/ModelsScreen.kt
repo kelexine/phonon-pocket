@@ -1,5 +1,5 @@
 // Author: kelexine <https://github.com/kelexine>
-// Purpose: On-device model manager UI with resumable HTTP Range downloads, SHA-256 verification, storage quota, and deletion.
+// Purpose: On-device model manager UI with resumable HTTP Range downloads, SHA-256 verification, low-storage warning, and deletion.
 
 package dev.kelexine.ui.screens
 
@@ -28,7 +28,6 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -160,43 +159,31 @@ fun ModelsScreen(
       }
     }
 
-    // Storage Quota Card
-    item {
-      val quota = state.storageQuota
-      val availText = formatBytes(quota.availableBytes)
-      val needText = formatBytes(quota.requiredBytes)
-      Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(
-          1.dp,
-          if (quota.hasEnoughSpace) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.error,
-        ),
-        modifier = Modifier
-          .fillMaxWidth()
-          .testTag("storage_quota_card"),
-      ) {
-        Row(
+    // Shown only when the pending downloads do not fit.
+    if (!state.storageQuota.hasEnoughSpace) {
+      item {
+        val quota = state.storageQuota
+        Card(
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
           modifier = Modifier
             .fillMaxWidth()
-            .padding(16.dp),
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
-          verticalAlignment = Alignment.CenterVertically,
+            .testTag("low_storage_warning"),
         ) {
-          Icon(
-            imageVector = Icons.Default.Storage,
-            contentDescription = "Device storage status",
-            tint = if (quota.hasEnoughSpace) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error,
-            modifier = Modifier.size(28.dp),
-          )
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = if (quota.hasEnoughSpace) "Storage Ready" else "Low Storage Warning",
-              style = MaterialTheme.typography.titleMedium,
+          Row(
+            modifier = Modifier.padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(
+              imageVector = Icons.Default.WarningAmber,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onErrorContainer,
             )
             Text(
-              text = "$availText free · $needText required for full TTS + STT suite (incl. 64 MB buffer)",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              text = "Low storage: ${formatBytes(quota.availableBytes)} free, " +
+                "${formatBytes(quota.requiredBytes)} needed.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onErrorContainer,
             )
           }
         }

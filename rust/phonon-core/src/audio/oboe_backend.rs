@@ -119,6 +119,8 @@ impl AudioOutputSink for OboeAudioOutput {
             return Err(Error::Playback("audio output sink is stopped".into()));
         }
 
+        // Read before resampling so a flush during it cancels this chunk.
+        let epoch = self.ring.flush_epoch();
         let mut resampler = self
             .resampler
             .lock()
@@ -132,7 +134,6 @@ impl AudioOutputSink for OboeAudioOutput {
             return Ok(());
         }
 
-        let epoch = self.ring.flush_epoch();
         let mut offset = 0usize;
         let mut stall_deadline = Instant::now() + PUSH_STALL_TIMEOUT;
         while offset < resampled.len() {
