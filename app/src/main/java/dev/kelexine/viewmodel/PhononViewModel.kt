@@ -8,6 +8,16 @@ import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import dev.kelexine.benchmark.BenchmarkHistoryStore
+import dev.kelexine.benchmark.BenchmarkMatrixState
+import dev.kelexine.benchmark.BenchmarkMatrixTarget
+import dev.kelexine.benchmark.BenchmarkRecord
+import dev.kelexine.benchmark.WarmEngineSnapshot
+import dev.kelexine.benchmark.installedTtsModels
+import dev.kelexine.benchmark.isSuccessfulBenchmarkRun
+import dev.kelexine.benchmark.restoreWarmEngines
+import dev.kelexine.benchmark.runBenchmarkMatrix
+import dev.kelexine.benchmark.snapshotWarmEngines
 import dev.kelexine.data.AppSettings
 import dev.kelexine.data.AppSettingsStore
 import dev.kelexine.audio.AudioBackendKind
@@ -26,6 +36,7 @@ import dev.kelexine.llm.LlmProviderType
 import dev.kelexine.llm.LlmStreamEvent
 import dev.kelexine.llm.OpenAiCompatibleProvider
 import dev.kelexine.models.ModelBundleId
+import dev.kelexine.models.ModelBundleSpec
 import dev.kelexine.models.ModelCatalog
 import dev.kelexine.models.ModelIntegrityValidator
 import dev.kelexine.models.ModelManager
@@ -41,8 +52,10 @@ import dev.kelexine.nativebridge.TtsSession
 import dev.kelexine.nativebridge.VoiceProfile
 import dev.kelexine.ttsservice.TtsServicePreferences
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -50,6 +63,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.UUID
 
 /** Live state of the push-to-talk voice pipeline. */
@@ -92,9 +106,28 @@ data class PhononUiState(
   val isPreviewSpeaking: Boolean = false,
   val isBenchmarkRunning: Boolean = false,
   val benchmarkMetrics: BenchmarkMetrics? = null,
+  val benchmarkHistory: List<BenchmarkRecord> = emptyList(),
+  val benchmarkHistoryError: String? = null,
+  val benchmarkMatrix: BenchmarkMatrixState = BenchmarkMatrixState(),
   val isNativeAvailable: Boolean = true,
   val nativeLoadError: String? = null,
-)
+) {
+  /** Metadata for the currently active TTS checkpoint. */
+  val activeTtsModel: ModelBundleSpec
+    get() = ModelCatalog.findById(activeTtsModelId)
+
+  /** True when the active TTS checkpoint supports selecting one of its built-in voices. */
+  val supportsBuiltinVoices: Boolean
+    get() = ModelCatalog.supportsBuiltinVoices(activeTtsModelId)
+
+  /** Voice actually sent to synthesis for the active TTS model. */
+  val effectiveVoice: String
+    get() = ModelCatalog.effectiveVoiceFor(activeTtsModelId, settings.selectedVoice)
+
+  /** UI label describing the active synthesis voice. */
+  val effectiveVoiceLabel: String
+    get() = if (supportsBuiltinVoices) settings.selectedVoice else "Model default"
+}
 
 class PhononViewModel(application: Application) : AndroidViewModel(application) {
   private val appContext = application.applicationContext
@@ -111,6 +144,8 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
 
   private val conversationHistory = mutableListOf<ChatMessage>()
   private val historyLock = Any()
+  private val benchmarkHistoryStore = BenchmarkHistoryStore(File(appContext.filesDir, "benchmark-history.json"))
+  private var benchmarkMatrixJob: Job? = null
   private var nextTurnId = 0L
   private var currentTurnId = 0L
   private var activeTurnJob: Job? = null
@@ -136,6 +171,7 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
     viewModelScope.launch { settingsStore.migrateLegacySecretsIfNeeded() }
     observeStreams()
     refreshModelsAndStorage()
+    loadBenchmarkHistory()
   }
 
   private fun observeStreams() {
@@ -226,9 +262,6 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
 
   private fun activeTtsId(): ModelBundleId = _uiState.value.activeTtsModelId
 
-  private fun effectiveVoiceFor(modelId: ModelBundleId, requestedVoice: String): String =
-    if (modelId == ModelBundleId.PHONON_TTS_4_5M_Q8) requestedVoice else "default"
-
   fun selectActiveTtsModel(id: ModelBundleId) {
     if (!id.isTts || id == _uiState.value.activeTtsModelId) return
     cancelActiveTurn(null)
@@ -284,7 +317,7 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
     viewModelScope.launch {
       val ttsId = activeTtsId()
       val dir = modelManager.bundleDir(ttsId)
-      val voice = effectiveVoiceFor(ttsId, _uiState.value.settings.selectedVoice)
+      val voice = ModelCatalog.effectiveVoiceFor(ttsId, _uiState.value.settings.selectedVoice)
       val res = runtime.ensureTtsLoaded(dir.absolutePath, "q8", voice)
       res.onFailure { err ->
         _uiState.update { it.copy(statusBanner = "TTS load failed: ${err.message}") }
@@ -525,7 +558,7 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
     try {
       // Prepare TTS if installed so sentences stream out over Oboe as soon as phrases complete.
       val ttsId = activeTtsId()
-      val effectiveVoice = effectiveVoiceFor(ttsId, selectedVoice)
+      val effectiveVoice = ModelCatalog.effectiveVoiceFor(ttsId, selectedVoice)
       val ttsInstalled = _uiState.value.modelStatuses[ttsId] is ModelStatus.Installed
       val ttsReady = if (ttsInstalled) {
         val dir = modelManager.bundleDir(ttsId)
@@ -719,20 +752,22 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
   // --- TTS Studio & Voice Preview ---
 
   fun selectVoice(voiceName: String) {
+    if (!ModelCatalog.supportsBuiltinVoices(activeTtsId())) return
+    val matched = _uiState.value.voices.firstOrNull { it.name.equals(voiceName, ignoreCase = true) } ?: return
     viewModelScope.launch {
-      settingsStore.saveVoice(voiceName)
-      TtsServicePreferences.setDefaultVoice(appContext, voiceName)
+      settingsStore.saveVoice(matched.name)
+      TtsServicePreferences.setDefaultVoice(appContext, matched.name)
     }
   }
 
-  fun speakPreview(text: String, voiceName: String = _uiState.value.settings.selectedVoice) {
+  fun speakPreview(text: String, voiceName: String = _uiState.value.effectiveVoice) {
     val clean = text.trim()
     if (clean.none { it.isLetterOrDigit() }) {
       _uiState.update { it.copy(statusBanner = "Enter speakable text with at least one letter or digit.") }
       return
     }
     val ttsId = activeTtsId()
-    val effectiveVoice = effectiveVoiceFor(ttsId, voiceName)
+    val effectiveVoice = ModelCatalog.effectiveVoiceFor(ttsId, voiceName)
     if (_uiState.value.modelStatuses[ttsId] !is ModelStatus.Installed) {
       _uiState.update { it.copy(statusBanner = "Download Phonon TTS weights in the Models tab first.") }
       return
@@ -872,35 +907,263 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
     viewModelScope.launch { settingsStore.saveKeepEnginesHot(keepHot) }
   }
 
+  fun reportBenchmarkHistoryFailure(message: String) {
+    _uiState.update { it.copy(benchmarkHistoryError = message) }
+  }
+
+  private fun loadBenchmarkHistory() {
+    viewModelScope.launch {
+      benchmarkHistoryStore.load()
+        .onSuccess { records ->
+          _uiState.update { it.copy(benchmarkHistory = records, benchmarkHistoryError = null) }
+        }
+        .onFailure { error ->
+          _uiState.update {
+            it.copy(
+              benchmarkHistoryError = "Could not load benchmark history: ${error.message ?: "unknown error"}",
+            )
+          }
+        }
+    }
+  }
+
   fun runOnDeviceBenchmark(sampleText: String) {
-    if (_uiState.value.isBenchmarkRunning) return
+    val current = _uiState.value
+    if (current.isBenchmarkRunning || current.benchmarkMatrix.isRunning) return
     viewModelScope.launch {
       _uiState.update { it.copy(isBenchmarkRunning = true, benchmarkMetrics = null) }
       val ttsId = activeTtsId()
-      val ttsDir = if (_uiState.value.modelStatuses[ttsId] is ModelStatus.Installed) {
-        modelManager.bundleDir(ttsId).absolutePath
-      } else {
-        ""
-      }
-      val sttDir = if (_uiState.value.modelStatuses[ModelBundleId.MOONSHINE_STT_TINY_Q8] is ModelStatus.Installed) {
-        modelManager.bundleDir(ModelBundleId.MOONSHINE_STT_TINY_Q8).absolutePath
-      } else {
-        ""
-      }
+      val ttsDir = installedModelDirOrEmpty(ttsId)
+      val sttDir = installedModelDirOrEmpty(ModelBundleId.MOONSHINE_STT_TINY_Q8)
+      val voice = ModelCatalog.effectiveVoiceFor(ttsId, _uiState.value.settings.selectedVoice)
       val metrics = if (ttsDir.isEmpty() && sttDir.isEmpty()) {
         BenchmarkMetrics(error = "Download at least one model (Phonon TTS or Moonshine STT) in the Models tab to run real on-device benchmarks.")
       } else {
-        val voice = effectiveVoiceFor(ttsId, _uiState.value.settings.selectedVoice)
         runtime.runBenchmark(ttsDir, sttDir, voice, sampleText)
       }
-      _uiState.update { it.copy(isBenchmarkRunning = false, benchmarkMetrics = metrics) }
+      val historyUpdate = persistBenchmarkIfSuccessful(metrics, ttsId, voice, sampleText)
+      _uiState.update { state ->
+        state.copy(
+          isBenchmarkRunning = false,
+          benchmarkMetrics = metrics,
+          benchmarkHistory = historyUpdate.records ?: state.benchmarkHistory,
+          benchmarkHistoryError = if (historyUpdate.errorTouched) {
+            historyUpdate.error
+          } else {
+            state.benchmarkHistoryError
+          },
+        )
+      }
     }
+  }
+
+  private suspend fun persistBenchmarkIfSuccessful(
+    metrics: BenchmarkMetrics,
+    modelId: ModelBundleId,
+    voice: String,
+    sampleText: String,
+  ): BenchmarkHistoryUpdate {
+    if (!metrics.isSuccessfulBenchmarkRun()) return BenchmarkHistoryUpdate()
+    val record = BenchmarkRecord(
+      id = UUID.randomUUID().toString(),
+      timestampMs = System.currentTimeMillis(),
+      modelId = modelId,
+      voice = voice,
+      phrase = sampleText.trim(),
+      metrics = metrics,
+    )
+    return benchmarkHistoryStore.append(record).fold(
+      onSuccess = { saved ->
+        BenchmarkHistoryUpdate(records = saved, error = null, errorTouched = true)
+      },
+      onFailure = { error ->
+        BenchmarkHistoryUpdate(
+          error = "Benchmark result was not saved: ${error.message ?: "unknown error"}",
+          errorTouched = true,
+        )
+      },
+    )
+  }
+
+  fun runTtsModelMatrix(sampleText: String) {
+    val current = _uiState.value
+    if (current.isBenchmarkRunning || current.benchmarkMatrix.isRunning) return
+    val targets = installedTtsTargets(current)
+    if (targets.size < 2) {
+      _uiState.update {
+        it.copy(
+          benchmarkMatrix = it.benchmarkMatrix.copy(
+            totalModels = targets.size,
+            results = emptyList(),
+            statusMessage = "Install at least two Phonon TTS checkpoints in Models to run an A/B matrix.",
+          ),
+        )
+      }
+      return
+    }
+    val sttDir = installedModelDirOrEmpty(ModelBundleId.MOONSHINE_STT_TINY_Q8)
+    val warmSnapshot = captureWarmSnapshot(current, sttDir)
+    _uiState.update {
+      it.copy(
+        benchmarkMatrix = BenchmarkMatrixState(
+          isRunning = true,
+          currentModelId = targets.first().modelId,
+          totalModels = targets.size,
+        ),
+      )
+    }
+    val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+      runMatrixJob(targets, sttDir, sampleText, warmSnapshot)
+    }
+    benchmarkMatrixJob = job
+    job.start()
+  }
+
+  fun cancelTtsModelMatrix() {
+    val job = benchmarkMatrixJob ?: return
+    if (!_uiState.value.benchmarkMatrix.isRunning) return
+    _uiState.update {
+      it.copy(benchmarkMatrix = it.benchmarkMatrix.copy(isCancelling = true))
+    }
+    job.cancel()
+  }
+
+  private suspend fun runMatrixJob(
+    targets: List<BenchmarkMatrixTarget>,
+    sttDir: String,
+    sampleText: String,
+    warmSnapshot: WarmEngineSnapshot,
+  ) {
+    var cancelled = false
+    var runFailure: String? = null
+    var restoreFailures = emptyList<String>()
+    try {
+      runBenchmarkMatrix(
+        runtime = runtime,
+        targets = targets,
+        sttDir = sttDir,
+        sampleText = sampleText,
+        onModelStarted = { modelId, _, total ->
+          _uiState.update { state ->
+            state.copy(
+              benchmarkMatrix = state.benchmarkMatrix.copy(
+                currentModelId = modelId,
+                totalModels = total,
+              ),
+            )
+          }
+        },
+        onModelFinished = { result ->
+          _uiState.update { state ->
+            state.copy(
+              benchmarkMatrix = state.benchmarkMatrix.copy(
+                results = state.benchmarkMatrix.results + result,
+              ),
+            )
+          }
+        },
+      )
+    } catch (cancellation: CancellationException) {
+      cancelled = true
+      throw cancellation
+    } catch (error: Throwable) {
+      runFailure = error.message ?: "unknown error"
+    } finally {
+      restoreFailures = withContext(NonCancellable) {
+        runCatching { restoreWarmEngines(runtime, warmSnapshot) }
+          .getOrElse { error ->
+            listOf("Warm-engine restore failed: ${error.message ?: "unknown error"}")
+          }
+      }
+      val completed = _uiState.value.benchmarkMatrix.results.size
+      val status = buildMatrixStatusMessage(
+        cancelled = cancelled,
+        runFailure = runFailure,
+        restoreFailures = restoreFailures,
+        completed = completed,
+        total = targets.size,
+      )
+      _uiState.update { state ->
+        state.copy(
+          benchmarkMatrix = state.benchmarkMatrix.copy(
+            isRunning = false,
+            isCancelling = false,
+            currentModelId = null,
+            statusMessage = status,
+          ),
+        )
+      }
+      benchmarkMatrixJob = null
+    }
+  }
+
+  private fun captureWarmSnapshot(
+    state: PhononUiState,
+    sttDir: String,
+  ): WarmEngineSnapshot {
+    val activeId = state.activeTtsModelId
+    val installedActiveDir = (state.modelStatuses[activeId] as? ModelStatus.Installed)
+      ?.let { modelManager.bundleDir(activeId).absolutePath }
+    val activeDir = installedActiveDir
+      ?: (runtime.ttsState.value as? EngineLoadState.Ready)?.modelDir
+    val activeVoice = ModelCatalog.effectiveVoiceFor(activeId, state.settings.selectedVoice)
+    val warmSttDir = (runtime.sttState.value as? EngineLoadState.Ready)?.modelDir
+      ?: sttDir.takeIf { it.isNotEmpty() }
+    return snapshotWarmEngines(
+      runtime = runtime,
+      activeTtsDir = activeDir,
+      activeTtsVoice = activeVoice,
+      sttDir = warmSttDir,
+    )
+  }
+
+  private fun installedTtsTargets(state: PhononUiState): List<BenchmarkMatrixTarget> =
+    installedTtsModels(state.modelStatuses).map { spec ->
+      BenchmarkMatrixTarget(
+        modelId = spec.id,
+        modelDir = modelManager.bundleDir(spec.id).absolutePath,
+        voice = ModelCatalog.effectiveVoiceFor(spec.id, state.settings.selectedVoice),
+      )
+    }
+
+  private fun installedModelDirOrEmpty(id: ModelBundleId): String =
+    if (_uiState.value.modelStatuses[id] is ModelStatus.Installed) {
+      modelManager.bundleDir(id).absolutePath
+    } else {
+      ""
+    }
+
+  private fun buildMatrixStatusMessage(
+    cancelled: Boolean,
+    runFailure: String?,
+    restoreFailures: List<String>,
+    completed: Int,
+    total: Int,
+  ): String {
+    val base = when {
+      cancelled -> "Cancelled after $completed of $total models."
+      runFailure != null -> "Matrix stopped after $completed of $total models: $runFailure"
+      else -> "Matrix completed $completed of $total models."
+    }
+    val restoreNote = if (restoreFailures.isEmpty()) {
+      " Active warm engine state restored."
+    } else {
+      " ${restoreFailures.joinToString("; ")}."
+    }
+    return base + restoreNote
   }
 
   override fun onCleared() {
     super.onCleared()
     cancelActiveTurn(null)
     cancelPreviewSpeech()
+    benchmarkMatrixJob?.cancel()
     audioSession.stopMonitoring()
   }
 }
+
+private data class BenchmarkHistoryUpdate(
+  val records: List<BenchmarkRecord>? = null,
+  val error: String? = null,
+  val errorTouched: Boolean = false,
+)

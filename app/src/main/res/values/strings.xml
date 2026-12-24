@@ -5,7 +5,8 @@
     <string name="nav_voice_chat">Voice Chat</string>
     <string name="nav_system_tts">Voices &amp; TTS</string>
     <string name="nav_models">Models</string>
-    <string name="nav_settings">Lab &amp; Config</string>
+    <string name="nav_lab">Lab</string>
+    <string name="nav_settings">Settings</string>
     <string name="non_commercial_badge">NON-COMMERCIAL · CC BY-NC 4.0</string>
     <string name="mic_permission_denied_banner">Microphone permission is denied. Grant access for push-to-talk, or type below.</string>
     <string name="grant_mic_action">Grant Mic</string>

@@ -7,6 +7,7 @@ import android.media.AudioFormat
 import android.speech.tts.SynthesisCallback
 import android.speech.tts.SynthesisRequest
 import android.speech.tts.TextToSpeech
+import dev.kelexine.models.ModelBundleId
 import dev.kelexine.nativebridge.BenchmarkMetrics
 import dev.kelexine.nativebridge.EngineLoadState
 import dev.kelexine.nativebridge.NativeAudioChunkCallback
@@ -141,6 +142,25 @@ class PhononTextToSpeechServiceTest {
     assertEquals(TextToSpeech.ERROR, service.onIsValidVoiceName("phonon-en-nonexistent"))
     assertEquals(TextToSpeech.SUCCESS, service.onLoadVoice("phonon-en-freya"))
     assertEquals("phonon-en-freya", service.onGetDefaultVoiceNameFor("eng", "USA", ""))
+  }
+
+  @Test
+  fun `non-4_5M TTS models expose a single default voice without overwriting the 4_5M voice`() {
+    listOf(ModelBundleId.PHONON_TTS_13_3M_Q8, ModelBundleId.PHONON_TTS_31M_Q8).forEach { modelId ->
+      val service = Robolectric.setupService(PhononTextToSpeechService::class.java)
+      service.runtime = FakeSpeechRuntime()
+      TtsServicePreferences.setActiveTtsModelId(service, modelId)
+      TtsServicePreferences.setDefaultVoice(service, "Freya")
+
+      val voices = service.onGetVoices()
+      assertEquals(1, voices.size)
+      assertEquals("phonon-en-default", voices.single().name)
+      assertEquals("phonon-en-default", service.onGetDefaultVoiceNameFor("eng", "USA", ""))
+      assertEquals(TextToSpeech.SUCCESS, service.onIsValidVoiceName("phonon-en-default"))
+      assertEquals(TextToSpeech.ERROR, service.onIsValidVoiceName("phonon-en-tilly"))
+      assertEquals(TextToSpeech.SUCCESS, service.onLoadVoice("phonon-en-default"))
+      assertEquals("Freya", TtsServicePreferences.getDefaultVoice(service))
+    }
   }
 
   @Test

@@ -17,7 +17,7 @@ Phonon Pocket is a multi-module Android app backed by a pure-Rust speech workspa
   - **NVIDIA NIM:** `https://integrate.api.nvidia.com/v1/chat/completions` (default: `nvidia/nemotron-3-nano-30b-a3b`)
   - **Local (loopback only):** `127.0.0.1`, `localhost`, or `::1` — wildcard binds (`0.0.0.0`, `::`) and non-loopback hosts are rejected.
 - **Encrypted secret storage:** API keys and the Hugging Face token are encrypted with a non-exportable Android Keystore `AES-256-GCM` key into `filesDir/secrets/`.
-- **Real-device benchmark lab:** measures TTS/STT cold load time, TTFA, RTF, and peak RSS.
+- **Real-device benchmark lab & A/B matrix:** measures TTS/STT cold load time, TTFA, RTF, and peak RSS; compares every installed Phonon TTS checkpoint sequentially with the same utterance and STT setup, and saves successful runs locally as regression history with JSON export.
 
 ## Benchmarks
 
@@ -60,8 +60,9 @@ GitHub Actions builds and tests on `main` (`.github/workflows/ci.yml`), and publ
 1. Open **Models** and download:
    - **Phonon 4.5M EN (9 Voices, Q8)** from `gradium/phonon-4.5m-en-9voices` (gated repo — requires accepting terms on Hugging Face and saving an `hf_…` access token).
    - **Moonshine Streaming Tiny (Q8)** (no token required).
-2. Open **Lab & Configuration**, choose an LLM provider (`OpenAI`, `Anthropic`, `Gemini`, `NVIDIA NIM`, or loopback-only `Local`), set your model ID, and save your API key.
-3. Open **Voice Chat** for push-to-talk streaming conversations with `<think>...</think>` reasoning separation and barge-in interruption, or **TTS Studio** to preview voices and configure Phonon as your system TTS engine.
+2. Open **Settings** → **LLM Configuration**, choose an LLM provider (`OpenAI`, `Anthropic`, `Gemini`, `NVIDIA NIM`, or loopback-only `Local`), set your model ID, and save your API key.
+3. Open **Voice Chat** for push-to-talk streaming conversations with `<think>...</think>` reasoning separation and barge-in interruption, or **Voices & TTS** to preview voices and configure Phonon as your system TTS engine (9 built-in voices on Phonon 4.5M EN; single model-default voice on Phonon 13.3M / 31M EN).
+4. Use **Lab** for real-device speech benchmarks: run a single benchmark, compare all installed TTS checkpoints in the A/B matrix, review saved history with previous/baseline regression deltas, and share the versioned JSON export. Use **Settings** for **Open-Source Licenses** and **About** (tap the version number to check for updates manually).
 
 ### Desktop CLI (`phonon-cli`)
 
@@ -74,6 +75,9 @@ cargo run --manifest-path rust/Cargo.toml --bin phonon-tts -- --help
 ### Tests
 
 ```bash
+# App Robolectric tests, including Lab benchmark history and A/B matrix UI
+./gradlew :app:testDebugUnitTest
+
 # LLM provider allowlist, loopback validation, and SSE parser tests
 ./gradlew :feature-llm:testDebugUnitTest
 

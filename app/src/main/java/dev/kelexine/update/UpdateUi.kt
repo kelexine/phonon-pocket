@@ -1,5 +1,5 @@
 // Author: kelexine <https://github.com/kelexine>
-// Purpose: Update dialog and the Lab & Config card.
+// Purpose: Update dialog and the About-page update section with clickable version check.
 
 package dev.kelexine.update
 
@@ -13,6 +13,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -77,14 +78,18 @@ private fun UpdateDialog(
 }
 
 @Composable
-fun UpdateSettingsCard(viewModel: UpdateViewModel) {
+fun UpdateAboutSection(viewModel: UpdateViewModel) {
   val state by viewModel.state.collectAsStateWithLifecycle()
   val autoCheck by viewModel.autoCheck.collectAsStateWithLifecycle()
 
   Card(modifier = Modifier.fillMaxWidth().testTag("app_update_card")) {
     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
       Text("App updates", style = MaterialTheme.typography.titleMedium)
-      Text("Installed: ${viewModel.installedVersion}", style = MaterialTheme.typography.bodySmall)
+      VersionCheckRow(
+        installedVersion = viewModel.installedVersion,
+        isChecking = state is UpdateState.Checking,
+        onCheck = { viewModel.check() },
+      )
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -93,14 +98,61 @@ fun UpdateSettingsCard(viewModel: UpdateViewModel) {
         Text("Check when app opens (contacts GitHub)")
         Switch(checked = autoCheck, onCheckedChange = viewModel::setAutoCheck)
       }
-      Button(onClick = { viewModel.check() }, enabled = state !is UpdateState.Checking) {
-        Text(if (state is UpdateState.Checking) "Checking…" else "Check for updates")
-      }
-      when (val current = state) {
-        UpdateState.UpToDate -> Text("You have the latest version.")
-        is UpdateState.Failed -> Text(current.message, color = MaterialTheme.colorScheme.error)
-        else -> Unit
-      }
+      UpdateStatusMessage(state)
     }
+  }
+}
+
+@Composable
+private fun VersionCheckRow(
+  installedVersion: String,
+  isChecking: Boolean,
+  onCheck: () -> Unit,
+) {
+  Surface(
+    onClick = onCheck,
+    enabled = !isChecking,
+    shape = MaterialTheme.shapes.medium,
+    color = MaterialTheme.colorScheme.surfaceVariant,
+    modifier = Modifier
+      .fillMaxWidth()
+      .testTag("about_version_button"),
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+          text = "Version",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+          text = installedVersion,
+          style = MaterialTheme.typography.titleSmall,
+        )
+      }
+      Text(
+        text = if (isChecking) "Checking…" else "Tap to check",
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.primary,
+      )
+    }
+  }
+}
+
+@Composable
+private fun UpdateStatusMessage(state: UpdateState) {
+  when (state) {
+    UpdateState.Checking -> Text("Checking for updates…")
+    UpdateState.UpToDate -> Text("You have the latest version.")
+    is UpdateState.Available -> Text(
+      "Update ${state.release.tag} is available.",
+      color = MaterialTheme.colorScheme.primary,
+    )
+    is UpdateState.Failed -> Text(state.message, color = MaterialTheme.colorScheme.error)
+    else -> Unit
   }
 }

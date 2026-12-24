@@ -26,7 +26,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.RecordVoiceOver
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -53,13 +54,16 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.kelexine.benchmark.shareBenchmarkHistory
+import dev.kelexine.ui.screens.LabScreen
 import dev.kelexine.ui.screens.ModelsScreen
-import dev.kelexine.ui.screens.SettingsLabScreen
+import dev.kelexine.ui.screens.SettingsPage
+import dev.kelexine.ui.screens.SettingsScreen
 import dev.kelexine.ui.screens.TtsStudioScreen
 import dev.kelexine.ui.screens.VoiceChatScreen
 import dev.kelexine.ui.theme.PhononPocketTheme
+import dev.kelexine.update.UpdateAboutSection
 import dev.kelexine.update.UpdateDialogHost
-import dev.kelexine.update.UpdateSettingsCard
 import dev.kelexine.update.UpdateViewModel
 import dev.kelexine.viewmodel.PhononViewModel
 
@@ -72,7 +76,8 @@ enum class PhononDestination(
   VOICE_CHAT("voice_chat", R.string.nav_voice_chat, Icons.Default.Mic, "nav_voice_chat"),
   TTS_STUDIO("tts_studio", R.string.nav_system_tts, Icons.Default.RecordVoiceOver, "nav_tts_studio"),
   MODELS("models", R.string.nav_models, Icons.Default.CloudDownload, "nav_models"),
-  SETTINGS("settings", R.string.nav_settings, Icons.Default.Tune, "nav_settings"),
+  LAB("lab", R.string.nav_lab, Icons.Default.Speed, "nav_lab"),
+  SETTINGS("settings", R.string.nav_settings, Icons.Default.Settings, "nav_settings"),
 }
 
 class MainActivity : ComponentActivity() {
@@ -114,6 +119,7 @@ fun PhononPocketApp(
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   var currentDestination by rememberSaveable { mutableStateOf(PhononDestination.VOICE_CHAT) }
+  var settingsPage by rememberSaveable { mutableStateOf(SettingsPage.HOME) }
   val lifecycleOwner = LocalLifecycleOwner.current
   val context = LocalContext.current
 
@@ -136,9 +142,16 @@ fun PhononPocketApp(
     }
   }
 
-  // Return to Voice Chat when pressing back from any secondary tab.
-  BackHandler(enabled = currentDestination != PhononDestination.VOICE_CHAT) {
-    currentDestination = PhononDestination.VOICE_CHAT
+  // Back: Settings subpage -> Settings home -> Voice Chat; any other tab -> Voice Chat.
+  BackHandler(
+    enabled = currentDestination != PhononDestination.VOICE_CHAT ||
+      (currentDestination == PhononDestination.SETTINGS && settingsPage != SettingsPage.HOME),
+  ) {
+    if (currentDestination == PhononDestination.SETTINGS && settingsPage != SettingsPage.HOME) {
+      settingsPage = SettingsPage.HOME
+    } else {
+      currentDestination = PhononDestination.VOICE_CHAT
+    }
   }
 
   val requestMicAction: () -> Unit = {
@@ -169,7 +182,10 @@ fun PhononPocketApp(
               val label = stringResource(dest.labelRes)
               NavigationBarItem(
                 selected = currentDestination == dest,
-                onClick = { currentDestination = dest },
+                onClick = {
+                  if (currentDestination != dest) settingsPage = SettingsPage.HOME
+                  currentDestination = dest
+                },
                 icon = { Icon(dest.icon, contentDescription = label) },
                 label = { Text(label) },
                 modifier = Modifier.testTag(dest.testTag),
@@ -195,7 +211,10 @@ fun PhononPocketApp(
               val label = stringResource(dest.labelRes)
               NavigationRailItem(
                 selected = currentDestination == dest,
-                onClick = { currentDestination = dest },
+                onClick = {
+                  if (currentDestination != dest) settingsPage = SettingsPage.HOME
+                  currentDestination = dest
+                },
                 icon = { Icon(dest.icon, contentDescription = label) },
                 label = { Text(label) },
                 modifier = Modifier.testTag(dest.testTag),
@@ -236,6 +255,7 @@ fun PhononPocketApp(
               onPreloadTts = { viewModel.preloadTts() },
               onUnloadEngines = { viewModel.unloadEngines() },
               onToggleKeepHot = { viewModel.setKeepEnginesHot(it) },
+              onDismissBanner = { viewModel.dismissStatusBanner() },
             )
 
             PhononDestination.MODELS -> ModelsScreen(
@@ -251,13 +271,29 @@ fun PhononPocketApp(
               onSelectTtsModel = { viewModel.selectActiveTtsModel(it) },
             )
 
-            PhononDestination.SETTINGS -> SettingsLabScreen(
+            PhononDestination.LAB -> LabScreen(
               state = uiState,
+              onRunBenchmark = { viewModel.runOnDeviceBenchmark(it) },
+              onRunMatrix = { viewModel.runTtsModelMatrix(it) },
+              onCancelMatrix = { viewModel.cancelTtsModelMatrix() },
+              onShareHistory = {
+                shareBenchmarkHistory(context, uiState.benchmarkHistory).onFailure { error ->
+                  viewModel.reportBenchmarkHistoryFailure(
+                    "Could not share benchmark history: ${error.message ?: "unknown error"}",
+                  )
+                }
+              },
+            )
+
+            PhononDestination.SETTINGS -> SettingsScreen(
+              state = uiState,
+              page = settingsPage,
+              onOpenPage = { settingsPage = it },
+              onBack = { settingsPage = SettingsPage.HOME },
               onSaveLlmConfig = { viewModel.saveLlmConfig(it) },
               onSaveApiKey = { provider, key -> viewModel.saveProviderApiKey(provider, key) },
               onDeleteApiKey = { provider -> viewModel.deleteProviderApiKey(provider) },
-              onRunBenchmark = { viewModel.runOnDeviceBenchmark(it) },
-              updateSection = { UpdateSettingsCard(updateViewModel) },
+              aboutUpdateSection = { UpdateAboutSection(updateViewModel) },
             )
           }
         }

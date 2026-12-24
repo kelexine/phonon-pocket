@@ -131,6 +131,17 @@ object ModelCatalog {
 
   val allBundles: List<ModelBundleSpec> = listOf(phononTts, phononTts13M, phononTts31M, moonshineStt)
 
+  /** Single default voice used by checkpoints without a named built-in voice set. */
+  const val DEFAULT_MODEL_VOICE = "default"
+
+  /** Only the 4.5M 9-voices checkpoint ships multiple selectable built-in voices. */
+  fun supportsBuiltinVoices(id: ModelBundleId): Boolean =
+    id == ModelBundleId.PHONON_TTS_4_5M_Q8
+
+  /** Effective synthesis voice for [requestedVoice], falling back to the model default. */
+  fun effectiveVoiceFor(id: ModelBundleId, requestedVoice: String): String =
+    if (supportsBuiltinVoices(id)) requestedVoice else DEFAULT_MODEL_VOICE
+
   fun findById(id: ModelBundleId): ModelBundleSpec =
     allBundles.first { it.id == id }
 

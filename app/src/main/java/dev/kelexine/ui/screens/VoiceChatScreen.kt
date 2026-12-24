@@ -393,7 +393,7 @@ private fun EmptyVoiceChatHero(
             color = MaterialTheme.colorScheme.onBackground,
           )
           Text(
-            text = "Moonshine STT · OpenAI SSE · Phonon ${state.settings.selectedVoice} via Oboe",
+            text = "Moonshine STT · OpenAI SSE · Phonon ${state.effectiveVoiceLabel} via Oboe",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -680,7 +680,7 @@ private fun VoiceControlDeck(
       }
 
       val hint = when (state.turnPhase) {
-        VoiceTurnPhase.IDLE -> "${stringResource(R.string.ptt_hold_hint)} · Voice: ${state.settings.selectedVoice}"
+        VoiceTurnPhase.IDLE -> "${stringResource(R.string.ptt_hold_hint)} · Voice: ${state.effectiveVoiceLabel}"
         VoiceTurnPhase.RECORDING -> stringResource(R.string.ptt_listening_hint)
         VoiceTurnPhase.TRANSCRIBING -> "Transcribing with Moonshine Q8…"
         VoiceTurnPhase.THINKING -> stringResource(R.string.ptt_thinking_hint)
