@@ -128,6 +128,7 @@ jobs:
           trap 'rm -f "${keystore_path}"' EXIT
           printf '%s' "${KEYSTORE_BASE64}" | base64 -d > "${keystore_path}"
           ./gradlew :app:assembleRelease --no-daemon \
+            -PRELEASE_TAG="${TAG}" \
             -PKEYSTORE_FILE="${keystore_path}" \
             -PKEYSTORE_PASSWORD="${KEYSTORE_PASSWORD}" \
             -PKEY_ALIAS="${KEY_ALIAS}" \

@@ -22,8 +22,10 @@ val gitVersionCode: Int =
 
 val gitVersionName: String = run {
   val shortHash = gitOutput("rev-parse", "--short", "HEAD").ifEmpty { "unknown" }
-  val latestTag = gitOutput("describe", "--tags", "--abbrev=0", "--match", "v*")
-    .ifEmpty { "v3.0.0" }
+  // CI passes the tag it publishes, so versionName always matches the release it ships in.
+  val latestTag = providers.gradleProperty("RELEASE_TAG").orNull?.trim()?.ifEmpty { null }
+    ?: gitOutput("describe", "--tags", "--abbrev=0", "--match", "v*")
+      .ifEmpty { "v3.0.0" }
   "$latestTag+$shortHash"
 }
 
