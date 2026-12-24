@@ -20,13 +20,14 @@ fun gitOutput(vararg args: String): String =
 val gitVersionCode: Int =
   gitOutput("rev-list", "--count", "HEAD").toIntOrNull()?.coerceAtLeast(1) ?: 1
 
+val gitCommitShort: String = gitOutput("rev-parse", "--short", "HEAD").ifEmpty { "unknown" }
+
 val gitVersionName: String = run {
-  val shortHash = gitOutput("rev-parse", "--short", "HEAD").ifEmpty { "unknown" }
   // CI passes the tag it publishes, so versionName always matches the release it ships in.
   val latestTag = providers.gradleProperty("RELEASE_TAG").orNull?.trim()?.ifEmpty { null }
     ?: gitOutput("describe", "--tags", "--abbrev=0", "--match", "v*")
       .ifEmpty { "v3.0.0" }
-  "$latestTag+$shortHash"
+  "$latestTag+$gitCommitShort"
 }
 
 android {
@@ -39,6 +40,7 @@ android {
     targetSdk = 37
     versionCode = gitVersionCode
     versionName = gitVersionName
+    buildConfigField("String", "GIT_COMMIT", "\"$gitCommitShort\"")
 
     ndk {
       abiFilters += "arm64-v8a"

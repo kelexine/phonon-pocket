@@ -8,11 +8,14 @@ import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import dev.kelexine.benchmark.BenchmarkEnvironment
 import dev.kelexine.benchmark.BenchmarkHistoryStore
 import dev.kelexine.benchmark.BenchmarkMatrixState
 import dev.kelexine.benchmark.BenchmarkMatrixTarget
 import dev.kelexine.benchmark.BenchmarkRecord
 import dev.kelexine.benchmark.WarmEngineSnapshot
+import dev.kelexine.benchmark.captureBenchmarkEnvironment
+import dev.kelexine.benchmark.detectBenchmarkRunMode
 import dev.kelexine.benchmark.installedTtsModels
 import dev.kelexine.benchmark.isSuccessfulBenchmarkRun
 import dev.kelexine.benchmark.restoreWarmEngines
@@ -936,12 +939,26 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
       val ttsDir = installedModelDirOrEmpty(ttsId)
       val sttDir = installedModelDirOrEmpty(ModelBundleId.MOONSHINE_STT_TINY_Q8)
       val voice = ModelCatalog.effectiveVoiceFor(ttsId, _uiState.value.settings.selectedVoice)
+      val environment = captureBenchmarkEnvironment(
+        runMode = detectBenchmarkRunMode(
+          ttsInUse = ttsDir.isNotEmpty(),
+          ttsWarm = runtime.ttsState.value is EngineLoadState.Ready,
+          sttInUse = sttDir.isNotEmpty(),
+          sttWarm = runtime.sttState.value is EngineLoadState.Ready,
+        ),
+      )
       val metrics = if (ttsDir.isEmpty() && sttDir.isEmpty()) {
         BenchmarkMetrics(error = "Download at least one model (Phonon TTS or Moonshine STT) in the Models tab to run real on-device benchmarks.")
       } else {
         runtime.runBenchmark(ttsDir, sttDir, voice, sampleText)
       }
-      val historyUpdate = persistBenchmarkIfSuccessful(metrics, ttsId, voice, sampleText)
+      val historyUpdate = persistBenchmarkIfSuccessful(
+        metrics = metrics,
+        modelId = ttsId,
+        voice = voice,
+        sampleText = sampleText,
+        environment = environment,
+      )
       _uiState.update { state ->
         state.copy(
           isBenchmarkRunning = false,
@@ -962,6 +979,7 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
     modelId: ModelBundleId,
     voice: String,
     sampleText: String,
+    environment: BenchmarkEnvironment,
   ): BenchmarkHistoryUpdate {
     if (!metrics.isSuccessfulBenchmarkRun()) return BenchmarkHistoryUpdate()
     val record = BenchmarkRecord(
@@ -971,6 +989,7 @@ class PhononViewModel(application: Application) : AndroidViewModel(application) 
       voice = voice,
       phrase = sampleText.trim(),
       metrics = metrics,
+      environment = environment,
     )
     return benchmarkHistoryStore.append(record).fold(
       onSuccess = { saved ->

@@ -12,7 +12,8 @@ import org.json.JSONObject
 
 /** Versioned JSON envelope helpers for benchmark history. */
 object BenchmarkHistoryJson {
-  const val SCHEMA_VERSION = 1
+  const val SCHEMA_VERSION = 2
+  private const val LEGACY_SCHEMA_VERSION = 1
   private const val KEY_SCHEMA_VERSION = "schema_version"
   private const val KEY_EXPORTED_AT_MS = "exported_at_ms"
   private const val KEY_RUNS = "runs"
@@ -26,9 +27,10 @@ object BenchmarkHistoryJson {
   fun decodeHistory(raw: String): List<BenchmarkRecord> {
     val root = parseObject(raw, "benchmark history")
     val schemaVersion = root.optInt(KEY_SCHEMA_VERSION, -1)
-    if (schemaVersion != SCHEMA_VERSION) {
+    if (schemaVersion != SCHEMA_VERSION && schemaVersion != LEGACY_SCHEMA_VERSION) {
       throw IllegalArgumentException(
-        "Unsupported benchmark history schema version $schemaVersion (expected $SCHEMA_VERSION).",
+        "Unsupported benchmark history schema version $schemaVersion " +
+          "(expected $LEGACY_SCHEMA_VERSION or $SCHEMA_VERSION).",
       )
     }
     val runs = root.optJSONArray(KEY_RUNS)
@@ -37,7 +39,7 @@ object BenchmarkHistoryJson {
       for (index in 0 until runs.length()) {
         val item = runs.optJSONObject(index)
           ?: throw IllegalArgumentException("Benchmark history run $index is not a JSON object.")
-        add(decodeRecord(item, index))
+        add(decodeRecord(item, index, schemaVersion))
       }
     }
   }
@@ -59,6 +61,10 @@ object BenchmarkHistoryJson {
     put("model_name", record.modelDisplayName)
     put("voice", record.voice)
     put("phrase", record.phrase)
+    put("app_version", record.environment.appVersion)
+    put("app_commit", record.environment.appCommit)
+    put("device_model", record.environment.deviceModel)
+    put("run_mode", record.environment.runMode.wireValue)
     put("metrics", encodeMetrics(record.metrics))
   }
 
@@ -80,7 +86,7 @@ object BenchmarkHistoryJson {
     putNullable("error", metrics.error)
   }
 
-  private fun decodeRecord(obj: JSONObject, index: Int): BenchmarkRecord {
+  private fun decodeRecord(obj: JSONObject, index: Int, schemaVersion: Int): BenchmarkRecord {
     val id = obj.requireNonBlankString("id", index)
     val timestampMs = obj.requireLong("timestamp_ms", index)
     if (timestampMs < 0L) {
@@ -95,6 +101,11 @@ object BenchmarkHistoryJson {
     if (!metrics.isSuccessfulBenchmarkRun()) {
       throw IllegalArgumentException("Benchmark history run $index contains a failed or empty benchmark.")
     }
+    val environment = if (schemaVersion == LEGACY_SCHEMA_VERSION) {
+      BenchmarkEnvironment()
+    } else {
+      decodeEnvironment(obj, index)
+    }
     return BenchmarkRecord(
       id = id,
       timestampMs = timestampMs,
@@ -102,6 +113,19 @@ object BenchmarkHistoryJson {
       voice = voice,
       phrase = phrase,
       metrics = metrics,
+      environment = environment,
+    )
+  }
+
+  private fun decodeEnvironment(obj: JSONObject, index: Int): BenchmarkEnvironment {
+    val runModeRaw = obj.requireNonBlankString("run_mode", index)
+    val runMode = BenchmarkRunMode.fromWire(runModeRaw)
+      ?: throw IllegalArgumentException("Benchmark history run $index has invalid run_mode '$runModeRaw'.")
+    return BenchmarkEnvironment(
+      appVersion = obj.requireNonBlankString("app_version", index),
+      appCommit = obj.requireNonBlankString("app_commit", index),
+      deviceModel = obj.requireNonBlankString("device_model", index),
+      runMode = runMode,
     )
   }
 

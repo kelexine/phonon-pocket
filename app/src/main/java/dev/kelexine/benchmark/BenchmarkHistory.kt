@@ -19,6 +19,7 @@ data class BenchmarkRecord(
   val voice: String,
   val phrase: String,
   val metrics: BenchmarkMetrics,
+  val environment: BenchmarkEnvironment = BenchmarkEnvironment(),
 ) {
   /** Human-readable checkpoint name derived from the catalog. */
   val modelDisplayName: String

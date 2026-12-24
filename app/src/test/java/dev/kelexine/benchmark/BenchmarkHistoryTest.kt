@@ -77,11 +77,17 @@ class BenchmarkHistoryTest {
   }
 
   @Test
-  fun `export JSON round trips and includes model name and export timestamp`() {
+  fun `export JSON round trips and includes per-run environment metadata`() {
     val original = record(
       id = "run-1",
       timestampMs = 1_700_000_000_000L,
       phrase = "Hello Phonon",
+      environment = BenchmarkEnvironment(
+        appVersion = "v3.1.0+844baaf",
+        appCommit = "844baaf",
+        deviceModel = "CUBOT P50",
+        runMode = BenchmarkRunMode.WARM,
+      ),
       metrics = BenchmarkMetrics(
         ttsLoadMs = 1432L,
         sttLoadMs = 876L,
@@ -104,13 +110,44 @@ class BenchmarkHistoryTest {
     val root = JSONObject(encoded)
     assertEquals(BenchmarkHistoryJson.SCHEMA_VERSION, root.getInt("schema_version"))
     assertEquals(1_700_000_999_000L, root.getLong("exported_at_ms"))
-    assertEquals(
-      "Phonon 4.5M EN (9 Voices, Q8)",
-      root.getJSONArray("runs").getJSONObject(0).getString("model_name"),
-    )
+    val runObject = root.getJSONArray("runs").getJSONObject(0)
+    assertEquals("Phonon 4.5M EN (9 Voices, Q8)", runObject.getString("model_name"))
+    assertEquals("v3.1.0+844baaf", runObject.getString("app_version"))
+    assertEquals("844baaf", runObject.getString("app_commit"))
+    assertEquals("CUBOT P50", runObject.getString("device_model"))
+    assertEquals("warm", runObject.getString("run_mode"))
 
     val decoded = BenchmarkHistoryJson.decodeHistory(encoded)
     assertEquals(listOf(original), decoded)
+  }
+
+  @Test
+  fun `legacy schema one history decodes with unknown environment metadata`() {
+    val legacySource = record(
+      id = "legacy",
+      timestampMs = 100L,
+      environment = BenchmarkEnvironment(
+        appVersion = "v3.0.0+abc1234",
+        appCommit = "abc1234",
+        deviceModel = "Google Pixel 9",
+        runMode = BenchmarkRunMode.COLD,
+      ),
+    )
+    val root = JSONObject(BenchmarkHistoryJson.encodeHistory(listOf(legacySource)))
+    root.put("schema_version", 1)
+    val runObject = root.getJSONArray("runs").getJSONObject(0)
+    listOf("app_version", "app_commit", "device_model", "run_mode").forEach(runObject::remove)
+
+    val decoded = BenchmarkHistoryJson.decodeHistory(root.toString())
+
+    assertEquals(listOf(legacySource.copy(environment = BenchmarkEnvironment())), decoded)
+    val exportedRoot = JSONObject(BenchmarkHistoryJson.encodeExport(decoded, exportedAtMs = 500L))
+    assertEquals(BenchmarkHistoryJson.SCHEMA_VERSION, exportedRoot.getInt("schema_version"))
+    val exportedRun = exportedRoot.getJSONArray("runs").getJSONObject(0)
+    assertEquals(UNKNOWN_BENCHMARK_ENVIRONMENT, exportedRun.getString("app_version"))
+    assertEquals(UNKNOWN_BENCHMARK_ENVIRONMENT, exportedRun.getString("app_commit"))
+    assertEquals(UNKNOWN_BENCHMARK_ENVIRONMENT, exportedRun.getString("device_model"))
+    assertEquals(BenchmarkRunMode.UNKNOWN.wireValue, exportedRun.getString("run_mode"))
   }
 
   @Test
@@ -130,6 +167,18 @@ class BenchmarkHistoryTest {
     )
     val failedJson = BenchmarkHistoryJson.encodeHistory(listOf(failedRecord))
     assertIllegalArgument { BenchmarkHistoryJson.decodeHistory(failedJson) }
+
+    val missingRunMode = JSONObject(BenchmarkHistoryJson.encodeHistory(listOf(record(id = "missing", timestampMs = 100L))))
+    missingRunMode.getJSONArray("runs").getJSONObject(0).remove("run_mode")
+    assertIllegalArgument { BenchmarkHistoryJson.decodeHistory(missingRunMode.toString()) }
+
+    val invalidRunMode = JSONObject(BenchmarkHistoryJson.encodeHistory(listOf(record(id = "invalid", timestampMs = 100L))))
+    invalidRunMode.getJSONArray("runs").getJSONObject(0).put("run_mode", "lukewarm")
+    assertIllegalArgument { BenchmarkHistoryJson.decodeHistory(invalidRunMode.toString()) }
+
+    val missingDevice = JSONObject(BenchmarkHistoryJson.encodeHistory(listOf(record(id = "no-device", timestampMs = 100L))))
+    missingDevice.getJSONArray("runs").getJSONObject(0).remove("device_model")
+    assertIllegalArgument { BenchmarkHistoryJson.decodeHistory(missingDevice.toString()) }
   }
 
   @Test
@@ -166,6 +215,7 @@ class BenchmarkHistoryTest {
     voice: String = "Tilly",
     phrase: String = "Hello",
     metrics: BenchmarkMetrics = metrics(),
+    environment: BenchmarkEnvironment = BenchmarkEnvironment(),
   ): BenchmarkRecord = BenchmarkRecord(
     id = id,
     timestampMs = timestampMs,
@@ -173,6 +223,7 @@ class BenchmarkHistoryTest {
     voice = voice,
     phrase = phrase,
     metrics = metrics,
+    environment = environment,
   )
 
   private fun metrics(
