@@ -15,4 +15,15 @@
     <string name="ptt_listening_hint">Listening… Tap to Send</string>
     <string name="ptt_barge_in_hint">Speaking… Tap to Barge-In</string>
     <string name="ptt_thinking_hint">Thinking… Tap to Cancel</string>
+    <string name="stop_turn_action">Stop</string>
+    <string name="chat_input_placeholder">Type or tap mic to speak…</string>
+    <string name="chat_thinking_label">Thinking</string>
+    <string name="chat_thinking_hide">Hide thinking</string>
+    <string name="chat_not_spoken_label">Not spoken</string>
+    <string name="voice_chat_hero_title">On-Device Speech Loop</string>
+    <string name="voice_chat_models_title">Prepare On-Device Weights</string>
+    <string name="voice_chat_models_body">Download Phonon TTS and Moonshine STT once for private offline speech.</string>
+    <string name="quick_prompts_title">Quick prompts</string>
+    <string name="quick_prompt_sound_check">Give me a 2-sentence sound check.</string>
+    <string name="quick_prompt_explain_synthesis">Explain on-device speech synthesis briefly.</string>
 </resources>
